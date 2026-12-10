@@ -15,6 +15,7 @@ import calendar
 import concurrent.futures
 import json
 import os
+import re
 import ssl
 import sys
 import threading
@@ -1867,12 +1868,128 @@ def fetch_batch_intraday(symbols):
 
 
 def fetch_top_volume_100(limit: int = 100):
-    """取得台股當日成交量前 100 檔（包含上市、上櫃與 ETF），直式排行用"""
+    """取得台股當日成交量前 100 檔（包含上市、上櫃與 ETF），優先 TradingView 台股即時掃描（雲端不擋 IP），備援 WantGoo"""
     now = time.time()
     with _CACHE_LOCK:
         if _TOP_VOLUME_CACHE["items"] and (now - _TOP_VOLUME_CACHE["fetched_at"]) < 2.0:
-            return {"ok": True, "count": len(_TOP_VOLUME_CACHE["items"][:limit]), "items": _TOP_VOLUME_CACHE["items"][:limit], "source": "WantGoo 即時全市場"}
+            return {
+                "ok": True,
+                "count": len(_TOP_VOLUME_CACHE["items"][:limit]),
+                "items": _TOP_VOLUME_CACHE["items"][:limit],
+                "source": _TOP_VOLUME_CACHE.get("source", "TradingView 台股即時"),
+            }
 
+    with _CATALOG_LOCK:
+        cat_map = dict(CATALOG_BY_CODE)
+
+    # 1. 主來源：TradingView Taiwan Scanner（0.3s、0 秒延遲、雲端伺服器完全不擋 IP）
+    try:
+        payload = json.dumps({
+            "filter": [{"left": "exchange", "operation": "in_range", "right": ["TWSE", "TPEX"]}],
+            "options": {"lang": "zh_TW"},
+            "markets": ["taiwan"],
+            "symbols": {"query": {"types": []}, "tickers": []},
+            "columns": ["name", "description", "close", "change", "change_abs", "volume", "open", "high", "low", "exchange", "type"],
+            "sort": {"sortBy": "volume", "sortOrder": "desc"},
+            "range": [0, max(140, limit + 40)],
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://scanner.tradingview.com/taiwan/scan",
+            data=payload,
+            headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=6.0, context=SSL_CTX) as resp:
+            tv = json.loads(resp.read().decode("utf-8", errors="replace"))
+
+        rows = []
+        for entry in tv.get("data") or []:
+            vals = entry.get("d") or []
+            if len(vals) < 11:
+                continue
+            code = str(vals[0] or "").strip().upper()
+            if not _is_valid_tw_stock_or_etf(code):
+                continue
+            info = cat_map.get(code)
+            vol_shares = _safe_float(vals[5], 0.0)
+            if not vol_shares or vol_shares <= 0:
+                continue
+            vol_lots = int(round(vol_shares / 1000.0))
+            if vol_lots <= 0:
+                continue
+
+            price = _safe_float(vals[2])
+            if price is None or price <= 0:
+                continue
+            change_pct = _safe_float(vals[3], 0.0)
+            change = _safe_float(vals[4], 0.0)
+            prev_close = round(price - change, 2) if change is not None else price
+            open_p = _safe_float(vals[6], prev_close)
+            high_p = _safe_float(vals[7], max(price, prev_close))
+            low_p = _safe_float(vals[8], min(price, prev_close))
+            exch = str(vals[9] or "").upper()
+            tv_type = str(vals[10] or "").lower()
+
+            if info:
+                sym = info["symbol"]
+                name = info["name"]
+                market = info["market"]
+                sector = SUB_SECTOR_OVERRIDES.get(code) or info.get("sector") or market
+            else:
+                sym = f"{code}.TWO" if exch == "TPEX" else f"{code}.TW"
+                name = str(vals[1] or code)
+                market = "ETF" if (code.startswith("00") or tv_type == "fund") else ("上櫃" if exch == "TPEX" else "上市")
+                sector = SUB_SECTOR_OVERRIDES.get(code) or market
+
+            # 台股非 ETF 漲跌停判斷（±9.6% 以上且收在當日最高／最低）
+            is_etf = (market == "ETF" or code.startswith("00"))
+            is_limit_up = bool((not is_etf) and change_pct >= 9.6 and high_p and price >= high_p - 1e-6)
+            is_limit_down = bool((not is_etf) and change_pct <= -9.6 and low_p and price <= low_p + 1e-6)
+            amt_m = round((vol_shares * price) / 1e6, 2)
+
+            rows.append({
+                "code": code,
+                "symbol": sym,
+                "name": name,
+                "market": market,
+                "sector": sector,
+                "price": round(price, 2),
+                "previousClose": round(prev_close, 2),
+                "change": round(change, 2),
+                "changePercent": round(change_pct, 2),
+                "open": round(open_p, 2) if open_p is not None else round(prev_close, 2),
+                "high": round(high_p, 2) if high_p is not None else round(price, 2),
+                "low": round(low_p, 2) if low_p is not None else round(price, 2),
+                "limitUp": None,
+                "limitDown": None,
+                "isLimitUp": is_limit_up,
+                "isLimitDown": is_limit_down,
+                "volumeLots": vol_lots,
+                "amountMillion": amt_m,
+                "ok": True,
+            })
+
+        if rows:
+            rows.sort(key=lambda x: x["volumeLots"], reverse=True)
+            top_items = rows[:max(limit, 100)]
+            for idx, item in enumerate(top_items, 1):
+                item["rank"] = idx
+
+            with _CACHE_LOCK:
+                _TOP_VOLUME_CACHE["fetched_at"] = time.time()
+                _TOP_VOLUME_CACHE["items"] = top_items
+                _TOP_VOLUME_CACHE["source"] = "TradingView 台股即時"
+
+            return {
+                "ok": True,
+                "count": len(top_items[:limit]),
+                "items": top_items[:limit],
+                "serverTime": int(time.time() * 1000),
+                "source": "TradingView 台股即時",
+            }
+    except Exception:
+        pass
+
+    # 2. 備援來源：WantGoo 全市場即時報價
     try:
         url = "https://www.wantgoo.com/investrue/all-quote-info"
         data = _http_get_json(url, timeout=6.0)
@@ -1880,9 +1997,6 @@ def fetch_top_volume_100(limit: int = 100):
             raise ValueError("Invalid response format")
 
         rows = []
-        with _CATALOG_LOCK:
-            cat_map = dict(CATALOG_BY_CODE)
-
         for r in data:
             code = str(r.get("id", "")).strip().upper()
             info = cat_map.get(code)
@@ -1942,6 +2056,7 @@ def fetch_top_volume_100(limit: int = 100):
         with _CACHE_LOCK:
             _TOP_VOLUME_CACHE["fetched_at"] = time.time()
             _TOP_VOLUME_CACHE["items"] = top_items
+            _TOP_VOLUME_CACHE["source"] = "WantGoo 即時全市場"
 
         return {
             "ok": True,
@@ -2553,34 +2668,62 @@ def fetch_institutional_data():
         except Exception:
             pass
 
-        # 2. 再抓 TWSE 官方 BFI82U 最新一日補齊（若比 FinMind 新）
-        try:
-            u_twse = "https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json"
-            d_twse = _http_get_json(u_twse, timeout=6.0)
-            raw_date = str(d_twse.get("date", ""))
-            if d_twse.get("stat") == "OK" and len(raw_date) == 8 and d_twse.get("data"):
-                dt_fmt = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
-                bucket = {
-                    "foreign_buy": 0.0, "foreign_sell": 0.0,
-                    "trust_buy": 0.0, "trust_sell": 0.0,
-                    "dealer_buy": 0.0, "dealer_sell": 0.0,
-                }
-                for row in d_twse["data"]:
-                    label = str(row[0])
-                    b = _safe_float(row[1], 0.0)
-                    s = _safe_float(row[2], 0.0)
-                    if "外資" in label:
-                        bucket["foreign_buy"] += b
-                        bucket["foreign_sell"] += s
-                    elif "投信" in label:
-                        bucket["trust_buy"] += b
-                        bucket["trust_sell"] += s
-                    elif "自營商" in label:
-                        bucket["dealer_buy"] += b
-                        bucket["dealer_sell"] += s
-                by_date[dt_fmt] = bucket
-        except Exception:
-            pass
+        # 2. 直接由 TWSE 官方 BFI82U 補齊近 6 個交易日（完全不依賴 FinMind，雲端也不會被限流）
+        def _fetch_twse_bfi82u_day(day_yyyymmdd):
+            try:
+                u = (
+                    f"https://www.twse.com.tw/rwd/zh/fund/BFI82U?type=day&dayDate={day_yyyymmdd}&response=json"
+                    if day_yyyymmdd
+                    else "https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json"
+                )
+                d_twse = _http_get_json(u, timeout=6.0)
+                raw_date = str(d_twse.get("date", ""))
+                if d_twse.get("stat") == "OK" and len(raw_date) == 8 and d_twse.get("data"):
+                    dt_fmt = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
+                    bucket = {
+                        "foreign_buy": 0.0, "foreign_sell": 0.0,
+                        "trust_buy": 0.0, "trust_sell": 0.0,
+                        "dealer_buy": 0.0, "dealer_sell": 0.0,
+                    }
+                    for row in d_twse["data"]:
+                        label = str(row[0])
+                        b = _safe_float(row[1], 0.0)
+                        s = _safe_float(row[2], 0.0)
+                        if "外資" in label:
+                            bucket["foreign_buy"] += b
+                            bucket["foreign_sell"] += s
+                        elif "投信" in label:
+                            bucket["trust_buy"] += b
+                            bucket["trust_sell"] += s
+                        elif "自營商" in label:
+                            bucket["dealer_buy"] += b
+                            bucket["dealer_sell"] += s
+                    return dt_fmt, bucket
+            except Exception:
+                pass
+            return None, None
+
+        latest_pair = _fetch_twse_bfi82u_day("")
+        if latest_pair[0]:
+            by_date[latest_pair[0]] = latest_pair[1]
+
+        if len(by_date) < 6:
+            tw_base = time.time() + 8 * 3600
+            cand_days = []
+            for offset in range(0, 14):
+                tm = time.gmtime(tw_base - offset * 86400)
+                if tm.tm_wday >= 5:
+                    continue
+                ds = time.strftime("%Y%m%d", tm)
+                fmt = f"{ds[:4]}-{ds[4:6]}-{ds[6:8]}"
+                if fmt not in by_date:
+                    cand_days.append(ds)
+                if len(cand_days) >= 8:
+                    break
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p_spot:
+                for dt_fmt, bucket in p_spot.map(_fetch_twse_bfi82u_day, cand_days):
+                    if dt_fmt and bucket:
+                        by_date[dt_fmt] = bucket
 
         dates = sorted(by_date.keys())
         history = []
@@ -2622,26 +2765,83 @@ def fetch_institutional_data():
 
     def _get_futures():
         by_date = {}
-        try:
-            u = f"https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesInstitutionalInvestors&data_id=TX&start_date={start_date}"
-            d = _http_get_json(u, timeout=7.0)
-            for r in (d.get("data") or []):
-                dt = str(r.get("date", ""))
-                inv = str(r.get("institutional_investors", ""))
-                long_oi = int(_safe_float(r.get("long_open_interest_balance_volume"), 0))
-                short_oi = int(_safe_float(r.get("short_open_interest_balance_volume"), 0))
-                net_oi = long_oi - short_oi
-                if not dt:
-                    continue
-                bucket = by_date.setdefault(dt, {})
-                if "外資" in inv:
-                    bucket["foreign"] = {"long": long_oi, "short": short_oi, "net": net_oi}
-                elif "投信" in inv:
-                    bucket["trust"] = {"long": long_oi, "short": short_oi, "net": net_oi}
-                elif "自營商" in inv:
-                    bucket["dealer"] = {"long": long_oi, "short": short_oi, "net": net_oi}
-        except Exception:
-            pass
+
+        # 1. 優先直接向台灣期交所官方 futContractsDate 取得近 6 個交易日台指期未平倉（不受雲端 IP 限流）
+        def _fetch_taifex_oi_day(ymd_slash):
+            try:
+                u = (
+                    "https://www.taifex.com.tw/cht/3/futContractsDate"
+                    f"?queryType=1&goDay=&doQuery=1&dateaddcnt=&queryDate={urllib.parse.quote(ymd_slash, safe='')}&commodityId=TXF"
+                )
+                req = urllib.request.Request(u, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=7.0, context=SSL_CTX) as resp:
+                    html = resp.read().decode("utf-8", errors="replace")
+                rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S | re.I)
+                bucket = {}
+                for row in rows:
+                    cells = [
+                        re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", c))
+                        for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.S | re.I)
+                    ]
+                    if len(cells) < 12:
+                        continue
+                    joined = "".join(cells[:3])
+                    if "期貨小計" in joined or "合計" in joined:
+                        break
+                    long_oi = _parse_int_str(cells[-6])
+                    short_oi = _parse_int_str(cells[-4])
+                    net_oi = _parse_int_str(cells[-2])
+                    if "自營商" in joined and "dealer" not in bucket:
+                        bucket["dealer"] = {"long": long_oi, "short": short_oi, "net": net_oi}
+                    elif "投信" in joined and "trust" not in bucket:
+                        bucket["trust"] = {"long": long_oi, "short": short_oi, "net": net_oi}
+                    elif "外資" in joined and "foreign" not in bucket:
+                        bucket["foreign"] = {"long": long_oi, "short": short_oi, "net": net_oi}
+                    if len(bucket) == 3:
+                        break
+                if len(bucket) == 3:
+                    return ymd_slash.replace("/", "-"), bucket
+            except Exception:
+                pass
+            return None, None
+
+        tw_base = time.time() + 8 * 3600
+        cand_slashes = []
+        for offset in range(0, 12):
+            tm = time.gmtime(tw_base - offset * 86400)
+            if tm.tm_wday >= 5:
+                continue
+            cand_slashes.append(time.strftime("%Y/%m/%d", tm))
+            if len(cand_slashes) >= 8:
+                break
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as p_fut:
+            for dt_fmt, bucket in p_fut.map(_fetch_taifex_oi_day, cand_slashes):
+                if dt_fmt and bucket:
+                    by_date[dt_fmt] = bucket
+
+        # 2. 備援：若期交所官方頁面未滿 5 日，再由 FinMind 補齊
+        if len(by_date) < 5:
+            try:
+                u = f"https://api.finmindtrade.com/api/v4/data?dataset=TaiwanFuturesInstitutionalInvestors&data_id=TX&start_date={start_date}"
+                d = _http_get_json(u, timeout=7.0)
+                for r in (d.get("data") or []):
+                    dt = str(r.get("date", ""))
+                    if not dt or dt in by_date:
+                        continue
+                    inv = str(r.get("institutional_investors", ""))
+                    long_oi = int(_safe_float(r.get("long_open_interest_balance_volume"), 0))
+                    short_oi = int(_safe_float(r.get("short_open_interest_balance_volume"), 0))
+                    net_oi = long_oi - short_oi
+                    bucket = by_date.setdefault(dt, {})
+                    if "外資" in inv:
+                        bucket["foreign"] = {"long": long_oi, "short": short_oi, "net": net_oi}
+                    elif "投信" in inv:
+                        bucket["trust"] = {"long": long_oi, "short": short_oi, "net": net_oi}
+                    elif "自營商" in inv:
+                        bucket["dealer"] = {"long": long_oi, "short": short_oi, "net": net_oi}
+            except Exception:
+                pass
 
         dates = sorted(by_date.keys())
         history = []
