@@ -240,16 +240,28 @@
     return getActiveGroup().slots;
   }
 
+  function normZh(str) {
+    return String(str || "").trim().replace(/臺/g, "台").toUpperCase();
+  }
+
   function normalizeInputSymbol(raw) {
     const trimmed = (raw || "").trim();
     if (!trimmed) return "";
-    const text = trimmed.toUpperCase();
+    const text = normZh(trimmed);
     const exact = catalog.find(
-      (c) => c.symbol.toUpperCase() === text || c.code.toUpperCase() === text || c.name === trimmed
+      (c) =>
+        normZh(c.symbol) === text ||
+        normZh(c.code) === text ||
+        normZh(c.name) === text
     );
     if (exact) return exact.symbol;
     if (text.endsWith(".TW") || text.endsWith(".TWO")) return text;
     if (/^[0-9][0-9A-Z]{2,6}$/.test(text)) return `${text}.TW`;
+    // 支援中文簡稱／前綴模糊比對（例如輸入「台積」、「台企銀」、「台灣高鐵」）
+    const prefix = catalog.find((c) => normZh(c.name).startsWith(text));
+    if (prefix) return prefix.symbol;
+    const partial = catalog.find((c) => normZh(c.name).includes(text));
+    if (partial) return partial.symbol;
     return "";
   }
 
@@ -1022,6 +1034,7 @@
         };
         customApply.addEventListener("click", applyCustom);
         customInput.addEventListener("keydown", (e) => {
+          if (e.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") applyCustom();
         });
       }
@@ -1714,6 +1727,7 @@
         };
         customApply.addEventListener("click", applyCustom);
         customInput.addEventListener("keydown", (e) => {
+          if (e.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") applyCustom();
         });
       }
@@ -2174,64 +2188,25 @@
     fetchStockQuotes();
   }
 
-  function renderSearchDropdown(query) {
-    const q = (query || "").trim();
-    // 若使用者輸入多個以空白/逗號隔開的代號，不干擾批次輸入
-    if (/[\s,，、;；]/.test(q)) {
+  let searchReqSeq = 0;
+
+  function showDropdownMatches(matches) {
+    if (!matches || matches.length === 0) {
       searchDropdown.classList.add("hidden");
       return;
     }
-    const qUpper = q.toUpperCase();
-    let matches = [];
-
-    if (!q) {
-      matches = catalog.slice(0, 15);
-    } else {
-      const exact = [];
-      const prefix = [];
-      const partial = [];
-      for (let i = 0; i < catalog.length; i++) {
-        const item = catalog[i];
-        const codeU = item.code.toUpperCase();
-        if (codeU === qUpper || item.name === q) {
-          exact.push(item);
-        } else if (codeU.startsWith(qUpper) || item.name.startsWith(q)) {
-          prefix.push(item);
-        } else if (
-          codeU.includes(qUpper) ||
-          item.name.includes(q) ||
-          (item.sector && item.sector.includes(q))
-        ) {
-          partial.push(item);
-        }
-      }
-      matches = [...exact, ...prefix, ...partial];
-    }
-
-    if (q && /^[0-9][0-9A-Z]{2,6}$/.test(qUpper) && !matches.some((m) => m.code.toUpperCase() === qUpper)) {
-      matches = [
-        ...matches,
-        { code: qUpper, symbol: `${qUpper}.TW`, name: `直接查詢 ${qUpper} (上市)`, market: "上市", sector: "自訂" },
-        { code: qUpper, symbol: `${qUpper}.TWO`, name: `直接查詢 ${qUpper} (上櫃)`, market: "上櫃", sector: "自訂" },
-      ];
-    }
-
-    if (matches.length === 0) {
-      searchDropdown.classList.add("hidden");
-      return;
-    }
-
     searchDropdown.innerHTML = "";
-    matches.slice(0, 12).forEach((item) => {
+    matches.slice(0, 14).forEach((item) => {
       const row = document.createElement("div");
       row.className = "dropdown-item";
       row.setAttribute("role", "option");
+      const sec = item.sector || item.market || "";
       row.innerHTML = `
         <div class="dropdown-left">
           <span class="dropdown-code mono">${item.code}</span>
           <span class="dropdown-name">${item.name}</span>
         </div>
-        <span class="dropdown-meta">${item.market} · ${item.sector}</span>
+        <span class="dropdown-meta">${item.market} · ${sec}</span>
       `;
       row.addEventListener("mousedown", (e) => {
         e.preventDefault();
@@ -2242,6 +2217,74 @@
       searchDropdown.appendChild(row);
     });
     searchDropdown.classList.remove("hidden");
+  }
+
+  function renderSearchDropdown(query) {
+    const q = (query || "").trim();
+    // 若使用者輸入多個以空白/逗號隔開的代號，不干擾批次輸入
+    if (/[\s,，、;；]/.test(q)) {
+      searchDropdown.classList.add("hidden");
+      return;
+    }
+    const qNorm = normZh(q);
+    let matches = [];
+
+    if (!q) {
+      matches = catalog.slice(0, 15);
+    } else {
+      const exact = [];
+      const prefix = [];
+      const partial = [];
+      for (let i = 0; i < catalog.length; i++) {
+        const item = catalog[i];
+        const codeU = normZh(item.code);
+        const nameN = normZh(item.name);
+        const secN = normZh(item.sector);
+        if (codeU === qNorm || nameN === qNorm) {
+          exact.push(item);
+        } else if (codeU.startsWith(qNorm) || nameN.startsWith(qNorm)) {
+          prefix.push(item);
+        } else if (
+          codeU.includes(qNorm) ||
+          nameN.includes(qNorm) ||
+          (secN && secN.includes(qNorm))
+        ) {
+          partial.push(item);
+        }
+      }
+      matches = [...exact, ...prefix, ...partial];
+    }
+
+    if (q && /^[0-9][0-9A-Z]{2,6}$/.test(qNorm) && !matches.some((m) => normZh(m.code) === qNorm)) {
+      matches = [
+        ...matches,
+        { code: qNorm, symbol: `${qNorm}.TW`, name: `直接查詢 ${qNorm} (上市)`, market: "上市", sector: "自訂" },
+        { code: qNorm, symbol: `${qNorm}.TWO`, name: `直接查詢 ${qNorm} (上櫃)`, market: "上櫃", sector: "自訂" },
+      ];
+    }
+
+    if (matches.length > 0) {
+      showDropdownMatches(matches);
+      return;
+    }
+
+    // 若本地目錄尚未完全載入或查無結果，向後端 /api/search 即時補查
+    if (q) {
+      const seq = ++searchReqSeq;
+      fetch(`/api/search?q=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (seq !== searchReqSeq) return;
+          if (data && data.ok && Array.isArray(data.results) && data.results.length > 0) {
+            showDropdownMatches(data.results);
+          } else {
+            searchDropdown.classList.add("hidden");
+          }
+        })
+        .catch(() => {});
+    } else {
+      searchDropdown.classList.add("hidden");
+    }
   }
 
   // ==================== 三竹風格五檔報價彈窗 ====================
@@ -3244,13 +3287,26 @@
       renderStocksGrid();
     });
 
+    let isSearchComposing = false;
+    searchInput.addEventListener("compositionstart", () => {
+      isSearchComposing = true;
+    });
+    searchInput.addEventListener("compositionend", () => {
+      isSearchComposing = false;
+      renderSearchDropdown(searchInput.value);
+    });
     searchInput.addEventListener("focus", () => renderSearchDropdown(searchInput.value));
-    searchInput.addEventListener("input", () => renderSearchDropdown(searchInput.value));
+    searchInput.addEventListener("input", () => {
+      if (!isSearchComposing) renderSearchDropdown(searchInput.value);
+    });
     searchInput.addEventListener("blur", () => {
-      setTimeout(() => searchDropdown.classList.add("hidden"), 150);
+      setTimeout(() => searchDropdown.classList.add("hidden"), 180);
     });
     searchInput.addEventListener("keydown", (e) => {
+      // 中文注音／倉頡選字按 Enter 確認組字時，不要誤觸發提交與清空
+      if (isSearchComposing || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") {
+        e.preventDefault();
         addMultipleFromInput(searchInput.value);
         searchInput.value = "";
         searchDropdown.classList.add("hidden");
@@ -3342,19 +3398,23 @@
     stopVolumePolling();
   }
 
-  async function loadCatalog(retryIfSmall = true) {
+  async function loadCatalog(retriesLeft = 5) {
     try {
-      const resp = await fetch("/api/catalog");
+      const resp = await fetch(`/api/catalog?_t=${Date.now()}`, { cache: "no-store" });
       if (resp.ok) {
         const data = await resp.json();
         if (data.ok && Array.isArray(data.catalog) && data.catalog.length > 0) {
           catalog = data.catalog;
-          if (retryIfSmall && catalog.length < 200) {
-            setTimeout(() => loadCatalog(false), 3000);
+          if (retriesLeft > 0 && catalog.length < 200) {
+            setTimeout(() => loadCatalog(retriesLeft - 1), 2500);
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (retriesLeft > 0) {
+        setTimeout(() => loadCatalog(retriesLeft - 1), 2500);
+      }
+    }
   }
 
   async function init() {

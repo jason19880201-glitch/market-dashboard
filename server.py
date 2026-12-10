@@ -3334,6 +3334,7 @@ def search_stocks(query: str):
     if not q:
         return source_list[:20]
 
+    q_norm = q.replace("臺", "台").upper()
     q_upper = q.upper()
     exact_matches = []
     prefix_matches = []
@@ -3342,17 +3343,18 @@ def search_stocks(query: str):
 
     for item in source_list:
         code_u = item["code"].upper()
-        name = item["name"]
-        if code_u == q_upper or name == q:
+        name_n = item["name"].replace("臺", "台").upper()
+        sec_n = item.get("sector", "").replace("臺", "台").upper()
+        if code_u == q_norm or name_n == q_norm:
             exact_matches.append(item)
             seen.add(item["symbol"])
-        elif code_u.startswith(q_upper) or name.startswith(q):
+        elif code_u.startswith(q_norm) or name_n.startswith(q_norm):
             prefix_matches.append(item)
             seen.add(item["symbol"])
         elif (
-            q_upper in code_u
-            or q in name
-            or q in item.get("sector", "")
+            q_norm in code_u
+            or q_norm in name_n
+            or q_norm in sec_n
             or q_upper in item["symbol"].upper()
         ):
             partial_matches.append(item)
