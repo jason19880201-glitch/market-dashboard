@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>股市金融觀測 · 原油 / 匯率 / 台股自選</title>
+  <link rel="icon" type="image/jpeg" href="frog_logo.jpg?v=1" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=20261210e" />
+</head>
+<body data-color-mode="tw">
+  <div class="app-shell">
+    <!-- 頂部狀態與控制列 -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-icon brand-logo-wrap" title="股市金融觀測">
+            <img src="frog_logo.jpg?v=1" alt="慌張上班族青蛙舉漲跌旗" class="brand-logo-img" />
+          </div>
+          <div>
+            <h1>股市金融觀測</h1>
+            <p class="subtitle">台股大盤 · 國際指標 · 自選即時監控</p>
+          </div>
+        </div>
+
+        <!-- 精簡版台股加權與上櫃指數（與頂部同高） -->
+        <div class="topbar-indices">
+          <div class="mini-index-card" id="card-^TWII" data-symbol="^TWII" title="台灣加權指數 (TAIEX)">
+            <div class="mini-index-info">
+              <div class="mini-index-top">
+                <span class="mini-index-tag tag-index">加權</span>
+                <span class="mini-index-price mono" id="price-^TWII">--.--</span>
+              </div>
+              <span class="mini-index-change mono" id="change-^TWII">--</span>
+            </div>
+            <div class="mini-index-hl mono">
+              <span><em>高</em><b id="high-^TWII">--</b></span>
+              <span><em>低</em><b id="low-^TWII">--</b></span>
+            </div>
+            <div class="mini-index-spark" id="spark-^TWII" data-compact="1"></div>
+          </div>
+
+          <div class="mini-index-card" id="card-^TWOII" data-symbol="^TWOII" title="上櫃指數 (OTC / TPEx)">
+            <div class="mini-index-info">
+              <div class="mini-index-top">
+                <span class="mini-index-tag tag-otc">上櫃</span>
+                <span class="mini-index-price mono" id="price-^TWOII">--.--</span>
+              </div>
+              <span class="mini-index-change mono" id="change-^TWOII">--</span>
+            </div>
+            <div class="mini-index-hl mono">
+              <span><em>高</em><b id="high-^TWOII">--</b></span>
+              <span><em>低</em><b id="low-^TWOII">--</b></span>
+            </div>
+            <div class="mini-index-spark" id="spark-^TWOII" data-compact="1"></div>
+          </div>
+
+          <div class="mini-index-card" id="card-TXF=F" data-symbol="TXF=F" title="台指期近月 (TXF)">
+            <div class="mini-index-info">
+              <div class="mini-index-top">
+                <span class="mini-index-tag tag-txf">台指期</span>
+                <span class="mini-index-price mono" id="price-TXF=F">--</span>
+              </div>
+              <span class="mini-index-change mono" id="change-TXF=F">--</span>
+            </div>
+            <div class="mini-index-spark" id="spark-TXF=F" data-compact="1"></div>
+          </div>
+
+          <!-- 加權 / 上櫃成交金額（直式兩行精簡數字，每 5 秒更新） -->
+          <div class="mini-turnover-card" title="加權指數與上櫃指數當日累計成交金額（億元）">
+            <div class="mini-turnover-row">
+              <span class="mini-turnover-lbl tag-index">加權量</span>
+              <span class="mini-turnover-val mono" id="turnover-^TWII">--</span>
+            </div>
+            <div class="mini-turnover-row">
+              <span class="mini-turnover-lbl tag-otc">上櫃量</span>
+              <span class="mini-turnover-val mono" id="turnover-^TWOII">--</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="live-pill" id="liveStatusPill" title="關鍵指標每 5 秒更新，台股自選每 1 秒更新">
+          <span class="pulse-dot" id="pulseDot"></span>
+          <span class="live-label" id="liveLabel">即時連線 · 指標5秒 / 個股1秒</span>
+          <span class="divider"></span>
+          <span class="clock mono" id="clockDisplay">--:--:--</span>
+        </div>
+
+        <button class="ctrl-btn" id="toggleAutoBtn" type="button" title="暫停或恢復每秒自動更新">
+          <span id="autoBtnIcon">⏸</span>
+          <span id="autoBtnText">暫停</span>
+        </button>
+
+        <button class="ctrl-btn" id="toggleColorBtn" type="button" title="切換漲跌顏色慣例">
+          <span id="colorModeText">紅漲綠跌</span>
+        </button>
+
+        <button class="ctrl-btn" id="toggleSimBtn" type="button" title="盤後或週末可開啟模擬跳動預覽每秒即時變化">
+          <span id="simBtnText">模擬跳動：關</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 連線提示列（僅在離線或錯誤時顯示） -->
+    <div class="notice-banner hidden" id="noticeBanner" role="status">
+      <span id="noticeText"></span>
+    </div>
+
+    <!-- 關鍵國際指標：布蘭特原油 + 台幣兌美金匯率 -->
+    <section class="section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2>關鍵國際指標</h2>
+          <span class="badge-subtle">每 5 秒同步</span>
+          <button class="asia-toggle-btn" id="toggleAsiaBtn" type="button" title="展開或收合亞洲五大股市即時行情">
+            <span>🌏 亞洲市場</span>
+            <span class="asia-arrow" id="asiaToggleArrow">▼ 展開</span>
+          </button>
+        </div>
+        <div class="last-sync mono" id="lastSyncText">指標：--:--:-- · 個股：--:--:--</div>
+      </div>
+
+      <div class="macro-grid">
+        <!-- 小納指期貨 -->
+        <article class="card macro-card" id="card-NQ=F" data-symbol="NQ=F">
+          <div class="card-top">
+            <div class="asset-meta">
+              <span class="asset-tag tag-nq">美股期貨</span>
+              <div>
+                <h3 class="asset-name">小納指期貨</h3>
+                <span class="asset-sub mono">E-mini Nasdaq 100 · NQ=F</span>
+              </div>
+            </div>
+            <span class="market-state" id="state-NQ=F">載入中...</span>
+          </div>
+
+          <div class="macro-price-strip">
+            <div class="price-row">
+              <div class="price-main mono" id="price-NQ=F">--.--</div>
+              <div class="price-unit">點</div>
+            </div>
+            <span class="change-pill mono" id="change-NQ=F">--</span>
+          </div>
+
+          <div class="intraday-chart-box" id="spark-NQ=F"></div>
+
+          <div class="stats-grid stats-2row">
+            <div class="stat-item">
+              <span class="stat-label">當日最高</span>
+              <span class="stat-val mono" id="high-NQ=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">當日最低</span>
+              <span class="stat-val mono" id="low-NQ=F">--</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 比特幣 BTC -->
+        <article class="card macro-card" id="card-BTC-USD" data-symbol="BTC-USD">
+          <div class="card-top">
+            <div class="asset-meta">
+              <div class="asset-tag-row">
+                <span class="asset-tag tag-btc">加密貨幣</span>
+                <span class="market-state" id="state-BTC-USD">載入中...</span>
+              </div>
+              <div>
+                <h3 class="asset-name">比特幣 BTC</h3>
+                <span class="asset-sub mono">BTC / USDT</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="macro-price-strip">
+            <div class="price-row">
+              <div class="price-main mono" id="price-BTC-USD">--.--</div>
+              <div class="price-unit">USD</div>
+            </div>
+            <span class="change-pill mono" id="change-BTC-USD">--</span>
+          </div>
+
+          <div class="intraday-chart-box" id="spark-BTC-USD"></div>
+
+          <div class="stats-grid stats-2row">
+            <div class="stat-item">
+              <span class="stat-label">24H 最高</span>
+              <span class="stat-val mono" id="high-BTC-USD">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">24H 最低</span>
+              <span class="stat-val mono" id="low-BTC-USD">--</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 黃金期貨 -->
+        <article class="card macro-card" id="card-GC=F" data-symbol="GC=F">
+          <div class="card-top">
+            <div class="asset-meta">
+              <span class="asset-tag tag-gold">貴金屬期貨</span>
+              <div>
+                <h3 class="asset-name">黃金期貨</h3>
+                <span class="asset-sub mono">COMEX Gold · GC=F</span>
+              </div>
+            </div>
+            <span class="market-state" id="state-GC=F">載入中...</span>
+          </div>
+
+          <div class="macro-price-strip">
+            <div class="price-row">
+              <div class="price-main mono" id="price-GC=F">--.--</div>
+              <div class="price-unit">USD / 盎司</div>
+            </div>
+            <span class="change-pill mono" id="change-GC=F">--</span>
+          </div>
+
+          <div class="intraday-chart-box" id="spark-GC=F"></div>
+
+          <div class="stats-grid">
+            <div class="stat-item">
+              <span class="stat-label">開盤</span>
+              <span class="stat-val mono" id="open-GC=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">最高</span>
+              <span class="stat-val mono" id="high-GC=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">最低</span>
+              <span class="stat-val mono" id="low-GC=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">昨收</span>
+              <span class="stat-val mono" id="prev-GC=F">--</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 布蘭特原油 -->
+        <article class="card macro-card" id="card-BZ=F" data-symbol="BZ=F">
+          <div class="card-top">
+            <div class="asset-meta">
+              <span class="asset-tag tag-oil">原油期貨</span>
+              <div>
+                <h3 class="asset-name">布蘭特原油</h3>
+                <span class="asset-sub mono">Brent Crude · BZ=F</span>
+              </div>
+            </div>
+            <span class="market-state" id="state-BZ=F">載入中...</span>
+          </div>
+
+          <div class="macro-price-strip">
+            <div class="price-row">
+              <div class="price-main mono" id="price-BZ=F">--.--</div>
+              <div class="price-unit">USD / 桶</div>
+            </div>
+            <span class="change-pill mono" id="change-BZ=F">--</span>
+          </div>
+
+          <div class="intraday-chart-box" id="spark-BZ=F"></div>
+
+          <div class="stats-grid">
+            <div class="stat-item">
+              <span class="stat-label">開盤</span>
+              <span class="stat-val mono" id="open-BZ=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">最高</span>
+              <span class="stat-val mono" id="high-BZ=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">最低</span>
+              <span class="stat-val mono" id="low-BZ=F">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">昨收</span>
+              <span class="stat-val mono" id="prev-BZ=F">--</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 美金匯率 -->
+        <article class="card macro-card" id="card-TWD=X" data-symbol="TWD=X">
+          <div class="card-top">
+            <div class="asset-meta">
+              <span class="asset-tag tag-fx">即期匯率</span>
+              <div>
+                <h3 class="asset-name">美金匯率</h3>
+                <span class="asset-sub mono">USD / TWD · TWD=X</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="macro-price-strip">
+            <div class="price-row">
+              <div class="price-main mono" id="price-TWD=X">--.---</div>
+              <div class="price-unit">TWD</div>
+            </div>
+            <span class="change-pill mono" id="change-TWD=X">--</span>
+          </div>
+
+          <div class="intraday-chart-box" id="spark-TWD=X"></div>
+
+          <div class="stats-grid">
+            <div class="stat-item">
+              <span class="stat-label">開盤</span>
+              <span class="stat-val mono" id="open-TWD=X">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">最高</span>
+              <span class="stat-val mono" id="high-TWD=X">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">最低</span>
+              <span class="stat-val mono" id="low-TWD=X">--</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">昨收</span>
+              <span class="stat-val mono" id="prev-TWD=X">--</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- 亞洲市場可收合列（香港 / 中國 / 韓國 / 日本 / 越南，樣式同小納指） -->
+      <div class="asia-section hidden" id="asiaSection">
+        <div class="macro-grid">
+          <!-- 香港恆生指數 -->
+          <article class="card macro-card" id="card-^HSI" data-symbol="^HSI">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-asia">香港股市</span>
+                  <span class="market-state" id="state-^HSI">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">香港恆生</h3>
+                  <span class="asset-sub mono">Hang Seng · HSI</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^HSI">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^HSI">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^HSI"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^HSI">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^HSI">--</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 中國上證指數 -->
+          <article class="card macro-card" id="card-000001.SS" data-symbol="000001.SS">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-asia">中國股市</span>
+                  <span class="market-state" id="state-000001.SS">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">中國上證</h3>
+                  <span class="asset-sub mono">Shanghai · SSEC</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-000001.SS">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-000001.SS">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-000001.SS"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-000001.SS">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-000001.SS">--</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 韓國 KOSPI -->
+          <article class="card macro-card" id="card-^KS11" data-symbol="^KS11">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-asia">韓國股市</span>
+                  <span class="market-state" id="state-^KS11">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">韓國 KOSPI</h3>
+                  <span class="asset-sub mono">KOSPI · KS11</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^KS11">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^KS11">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^KS11"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^KS11">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^KS11">--</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 日本日經 225 -->
+          <article class="card macro-card" id="card-^N225" data-symbol="^N225">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-asia">日本股市</span>
+                  <span class="market-state" id="state-^N225">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">日本日經 225</h3>
+                  <span class="asset-sub mono">Nikkei · N225</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^N225">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^N225">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^N225"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^N225">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^N225">--</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 越南胡志明指數 -->
+          <article class="card macro-card" id="card-^VNINDEX" data-symbol="^VNINDEX">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-asia">越南股市</span>
+                  <span class="market-state" id="state-^VNINDEX">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">越南胡志明</h3>
+                  <span class="asset-sub mono">VN-Index · VNI</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^VNINDEX">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^VNINDEX">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^VNINDEX"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^VNINDEX">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^VNINDEX">--</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 台股自選個股區 -->
+    <section class="section">
+      <div class="section-header stocks-header">
+        <div class="section-title-group">
+          <h2>台股自選個股</h2>
+          <span class="badge-subtle">每 1 秒同步</span>
+          <span class="badge-subtle" id="stockCountBadge">0 / 100 檔</span>
+        </div>
+
+        <div class="stock-toolbar">
+          <div class="search-wrapper">
+            <input
+              type="text"
+              id="stockSearchInput"
+              class="search-input"
+              placeholder="輸入代號或名稱（支援多檔如 2330 2605 新興）..."
+              autocomplete="off"
+            />
+            <button class="add-btn" id="addStockBtn" type="button">+ 新增</button>
+            <div class="search-dropdown hidden" id="searchDropdown" role="listbox"></div>
+          </div>
+
+          <button class="ghost-btn" id="addBlankSlotBtn" type="button" title="新增一個空白自選欄位，可直接挑選或輸入個股">
+            + 空白欄位
+          </button>
+          <button class="ghost-btn" id="toggleViewBtn" type="button" title="切換卡片檢視或高密度列表檢視（適合大量自選股）">
+            列表檢視
+          </button>
+          <button class="ghost-btn" id="resetStocksBtn" type="button" title="重設目前群組">
+            清空本組
+          </button>
+        </div>
+      </div>
+
+      <!-- 五個自選股群組頁籤 -->
+      <div class="group-tabs-bar" id="groupTabsBar" role="tablist" aria-label="台股自選群組">
+        <!-- 由 app.js 動態渲染 5 個群組頁籤 -->
+      </div>
+
+      <!-- 熱門快速加入標籤 -->
+      <div class="quick-chips" id="quickChips">
+        <span class="chips-label">快速加入本組：</span>
+        <!-- 由 app.js 動態渲染 -->
+      </div>
+
+      <!-- 自選股卡片 / 列表容器 -->
+      <div class="stocks-grid" id="stocksGrid">
+        <!-- 由 app.js 動態渲染目前群組的個股 -->
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>報價來源：鉅亨網台股即時行情與五檔、CNBC 國際期貨與匯率、Binance 加密貨幣（僅供參考，實際交易請以券商下單系統為準）</span>
+      <span class="mono" id="tickCounter">已更新 0 次</span>
+    </footer>
+  </div>
+
+  <!-- 三竹風格個股買賣五檔彈窗 -->
+  <div class="ob-backdrop hidden" id="orderbookModal" role="dialog" aria-modal="true" aria-labelledby="obTitle">
+    <div class="ob-dialog">
+      <div class="ob-header">
+        <div class="ob-title-group">
+          <span class="ob-code mono" id="obCode">----</span>
+          <h3 class="ob-name" id="obTitle">載入中...</h3>
+          <span class="asset-tag tag-tw" id="obMarket">上市</span>
+        </div>
+        <div class="ob-header-right">
+          <span class="ob-live-badge"><span class="pulse-dot"></span>五檔 1秒更新</span>
+          <button class="icon-btn" id="obCloseBtn" type="button" title="關閉 (Esc)">✕</button>
+        </div>
+      </div>
+
+      <!-- 價格與當日重點摘要 -->
+      <div class="ob-summary">
+        <div class="ob-price-col">
+          <div class="ob-price mono" id="obPrice">--.--</div>
+          <div class="ob-change mono" id="obChange">--</div>
+          <div class="ob-limits mono">
+            <span class="limit-chip limit-up" id="obLimitUp">漲停 --</span>
+            <span class="limit-chip limit-down" id="obLimitDown">跌停 --</span>
+          </div>
+        </div>
+        <div class="ob-stats-col">
+          <div class="ob-stat"><span>開盤</span><strong class="mono" id="obOpen">--</strong></div>
+          <div class="ob-stat"><span>最高</span><strong class="mono" id="obHigh">--</strong></div>
+          <div class="ob-stat"><span>最低</span><strong class="mono" id="obLow">--</strong></div>
+          <div class="ob-stat"><span>昨收</span><strong class="mono" id="obPrev">--</strong></div>
+          <div class="ob-stat"><span>總量</span><strong class="mono" id="obVol">--</strong></div>
+          <div class="ob-stat"><span>單量</span><strong class="mono" id="obSingleVol">--</strong></div>
+        </div>
+      </div>
+
+      <!-- 彈窗功能頁籤：買賣五檔 / 技術分析 / 籌碼明細 / 近 8 季 EPS / 月營收 -->
+      <div class="ob-tabs" id="obTabs" role="tablist">
+        <button class="ob-tab active" type="button" data-ob-tab="orderbook">買賣五檔</button>
+        <button class="ob-tab" type="button" data-ob-tab="tech">技術分析</button>
+        <button class="ob-tab" type="button" data-ob-tab="chips">籌碼明細</button>
+        <button class="ob-tab" type="button" data-ob-tab="eps">近 8 季 EPS</button>
+        <button class="ob-tab" type="button" data-ob-tab="revenue">月營收</button>
+      </div>
+
+      <!-- Tab 1：三竹經典買賣五檔表 -->
+      <div id="obPanelOrderbook">
+        <div class="ob-table-section">
+          <div class="ob-table-head">
+            <span class="ob-head-bid">委買張數</span>
+            <span class="ob-head-bid-p">買價</span>
+            <span class="ob-head-ask-p">賣價</span>
+            <span class="ob-head-ask">委賣張數</span>
+          </div>
+          <div class="ob-rows" id="obRows">
+            <div class="ob-loading">正在讀取即時五檔報價...</div>
+          </div>
+        </div>
+
+        <!-- 五檔買賣力道條 -->
+        <div class="ob-ratio-section">
+          <div class="ob-ratio-labels mono">
+            <span class="is-up" id="obTotalBid">委買總量 -- 張 (50%)</span>
+            <span class="is-down" id="obTotalAsk">委賣總量 -- 張 (50%)</span>
+          </div>
+          <div class="ob-ratio-bar">
+            <div class="ob-ratio-bid" id="obRatioBid" style="width:50%"></div>
+            <div class="ob-ratio-ask" id="obRatioAsk" style="width:50%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2：技術分析（日K線 + MA + KD + RSI + MACD） -->
+      <div class="ob-fund-panel hidden" id="obPanelTech">
+        <div class="ob-loading">載入技術分析與日 K 線中...</div>
+      </div>
+
+      <!-- Tab 3：個股籌碼（三大法人買賣超、融資融券增減、借券餘量） -->
+      <div class="ob-fund-panel hidden" id="obPanelChips">
+        <div class="ob-loading">載入個股籌碼明細中...</div>
+      </div>
+
+      <!-- Tab 3：近 8 季 EPS -->
+      <div class="ob-fund-panel hidden" id="obPanelEps">
+        <div class="ob-loading">載入近 8 季 EPS 中...</div>
+      </div>
+
+      <!-- Tab 3：近 12 個月月營收 -->
+      <div class="ob-fund-panel hidden" id="obPanelRevenue">
+        <div class="ob-loading">載入月營收中...</div>
+      </div>
+
+      <div class="ob-footer">
+        <span id="obStatusText">點選任意台股卡片或列即可檢視即時五檔</span>
+        <span class="mono" id="obUpdatedAt">更新：--:--:--</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=20261210e"></script>
+</body>
+</html>
