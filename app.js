@@ -9,7 +9,9 @@
   const STOCK_POLL_INTERVAL_MS = 1000;
   const MACRO_SYMBOLS = ["^TWII", "^TWOII", "TXF=F", "NQ=F", "BTC-USD", "GC=F", "BZ=F", "TWD=X"];
   const ASIA_SYMBOLS = ["^HSI", "000001.SS", "^KS11", "^N225", "^VNINDEX"];
+  const US_SYMBOLS = ["^DJI", "^IXIC", "^SOX"];
   const ASIA_OPEN_KEY = "market_dashboard_asia_open_v1";
+  const US_OPEN_KEY = "market_dashboard_us_open_v1";
   const GROUP_COUNT = 5;
   const MAX_PER_GROUP = 100;
 
@@ -62,6 +64,7 @@
   let isFetchingMomentum = false;
   let momentumSortBy = "avg3"; // "avg3" | "growth"
   let isAsiaOpen = localStorage.getItem(ASIA_OPEN_KEY) === "1";
+  let isUsOpen = localStorage.getItem(US_OPEN_KEY) === "1";
   let institutionalData = null;
   let isFetchingInst = false;
   let topVolumeItems = [];
@@ -126,6 +129,9 @@
   const toggleAsiaBtn = document.getElementById("toggleAsiaBtn");
   const asiaToggleArrow = document.getElementById("asiaToggleArrow");
   const asiaSection = document.getElementById("asiaSection");
+  const toggleUsBtn = document.getElementById("toggleUsBtn");
+  const usToggleArrow = document.getElementById("usToggleArrow");
+  const usSection = document.getElementById("usSection");
 
   // 五檔彈窗 DOM refs
   const orderbookModal = document.getElementById("orderbookModal");
@@ -2050,10 +2056,17 @@
     });
   }
 
-  // 每 5 秒拉取上方關鍵指標（若展開亞洲市場則一併同步）
+  function getActiveMacroSymbols() {
+    let list = [...MACRO_SYMBOLS];
+    if (isAsiaOpen) list = list.concat(ASIA_SYMBOLS);
+    if (isUsOpen) list = list.concat(US_SYMBOLS);
+    return list;
+  }
+
+  // 每 5 秒拉取上方關鍵指標（若展開亞洲／美股市場則一併同步）
   async function fetchMacroQuotes() {
     if (isFetchingMacro) return;
-    const targetMacros = isAsiaOpen ? [...MACRO_SYMBOLS, ...ASIA_SYMBOLS] : MACRO_SYMBOLS;
+    const targetMacros = getActiveMacroSymbols();
 
     if (isSimMode) {
       const simQuotes = applySimulatedTicks(targetMacros);
@@ -2154,7 +2167,7 @@
   // 拉取真實當日分時走勢曲線（每 30 秒同步一次，切換群組或新增個股時立即觸發）
   async function fetchIntradayCurves() {
     const stockSymbols = getActiveSlots().map((s) => s.symbol).filter(Boolean).slice(0, 50);
-    const activeMacros = isAsiaOpen ? [...MACRO_SYMBOLS, ...ASIA_SYMBOLS] : MACRO_SYMBOLS;
+    const activeMacros = getActiveMacroSymbols();
     const allSyms = [...activeMacros, ...stockSymbols];
     if (allSyms.length === 0) return;
 
@@ -3353,6 +3366,27 @@
         fetchIntradayCurves();
       }
     });
+
+    // 美股市場可收合按鈕（道瓊指數 / 納斯達克 / 費城半導體）
+    if (toggleUsBtn && usSection && usToggleArrow) {
+      const syncUsUI = () => {
+        usSection.classList.toggle("hidden", !isUsOpen);
+        toggleUsBtn.classList.toggle("active", isUsOpen);
+        usToggleArrow.textContent = isUsOpen ? "▲ 收合" : "▼ 展開";
+      };
+      syncUsUI();
+      toggleUsBtn.addEventListener("click", () => {
+        isUsOpen = !isUsOpen;
+        try {
+          localStorage.setItem(US_OPEN_KEY, isUsOpen ? "1" : "0");
+        } catch (_) {}
+        syncUsUI();
+        if (isUsOpen) {
+          fetchMacroQuotes();
+          fetchIntradayCurves();
+        }
+      });
+    }
 
     // 五檔彈窗頁籤與關閉事件
     obTabs.querySelectorAll(".ob-tab").forEach((btn) => {

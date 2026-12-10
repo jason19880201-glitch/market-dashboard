@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261210e" />
+  <link rel="stylesheet" href="style.css?v=20261210h" />
 </head>
 <body data-color-mode="tw">
   <div class="app-shell">
@@ -119,6 +119,10 @@
           <button class="asia-toggle-btn" id="toggleAsiaBtn" type="button" title="展開或收合亞洲五大股市即時行情">
             <span>🌏 亞洲市場</span>
             <span class="asia-arrow" id="asiaToggleArrow">▼ 展開</span>
+          </button>
+          <button class="asia-toggle-btn us-toggle-btn" id="toggleUsBtn" type="button" title="展開或收合美股三大指數即時行情">
+            <span>🇺🇸 美股市場</span>
+            <span class="asia-arrow" id="usToggleArrow">▼ 展開</span>
           </button>
         </div>
         <div class="last-sync mono" id="lastSyncText">指標：--:--:-- · 個股：--:--:--</div>
@@ -500,6 +504,113 @@
           </article>
         </div>
       </div>
+
+      <!-- 美股市場可收合列（道瓊指數 / 納斯達克 / 費城半導體，零延遲即時更新） -->
+      <div class="asia-section hidden" id="usSection">
+        <div class="macro-grid us-grid">
+          <!-- 道瓊指數 -->
+          <article class="card macro-card" id="card-^DJI" data-symbol="^DJI">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-us">美股指數</span>
+                  <span class="market-state" id="state-^DJI">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">道瓊指數</h3>
+                  <span class="asset-sub mono">Dow Jones · DJI</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^DJI">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^DJI">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^DJI"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^DJI">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^DJI">--</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 納斯達克 -->
+          <article class="card macro-card" id="card-^IXIC" data-symbol="^IXIC">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-us">美股指數</span>
+                  <span class="market-state" id="state-^IXIC">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">納斯達克</h3>
+                  <span class="asset-sub mono">Nasdaq Composite · IXIC</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^IXIC">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^IXIC">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^IXIC"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^IXIC">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^IXIC">--</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- 費城半導體 -->
+          <article class="card macro-card" id="card-^SOX" data-symbol="^SOX">
+            <div class="card-top">
+              <div class="asset-meta">
+                <div class="asset-tag-row">
+                  <span class="asset-tag tag-us">美股半導體</span>
+                  <span class="market-state" id="state-^SOX">載入中...</span>
+                </div>
+                <div>
+                  <h3 class="asset-name">費城半導體</h3>
+                  <span class="asset-sub mono">PHLX Semiconductor · SOX</span>
+                </div>
+              </div>
+            </div>
+            <div class="macro-price-strip">
+              <div class="price-row">
+                <div class="price-main mono" id="price-^SOX">--.--</div>
+                <div class="price-unit">點</div>
+              </div>
+              <span class="change-pill mono" id="change-^SOX">--</span>
+            </div>
+            <div class="intraday-chart-box" id="spark-^SOX"></div>
+            <div class="stats-grid stats-2row">
+              <div class="stat-item">
+                <span class="stat-label">當日最高</span>
+                <span class="stat-val mono" id="high-^SOX">--</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">當日最低</span>
+                <span class="stat-val mono" id="low-^SOX">--</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
     </section>
 
     <!-- 台股自選個股區 -->
@@ -657,6 +768,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261210g"></script>
+  <script src="app.js?v=20261210h"></script>
 </body>
 </html>

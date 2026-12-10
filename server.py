@@ -356,6 +356,9 @@ def fetch_cnbc_macros(requested_macros):
         "^KS11": ".KS11",
         "^N225": ".N225",
         "^VNINDEX": ".VNI",
+        "^DJI": ".DJI",
+        "^IXIC": ".IXIC",
+        "^SOX": ".SOX",
     }
     macro_names = {
         "NQ=F": "小納指期貨",
@@ -368,6 +371,9 @@ def fetch_cnbc_macros(requested_macros):
         "^KS11": "韓國 KOSPI",
         "^N225": "日本日經 225",
         "^VNINDEX": "越南胡志明指數",
+        "^DJI": "道瓊指數",
+        "^IXIC": "納斯達克",
+        "^SOX": "費城半導體",
     }
     reverse_map = {v: k for k, v in cnbc_map.items()}
     cnbc_syms = [cnbc_map[s] for s in requested_macros if s in cnbc_map]
@@ -1134,6 +1140,7 @@ def fetch_twse_stocks(requested_stocks):
 
 
 ASIA_SYMBOLS_SET = {"^HSI", "000001.SS", "^KS11", "^N225", "^VNINDEX"}
+US_SYMBOLS_SET = {"^DJI", "^IXIC", "^SOX"}
 
 ASIA_META = {
     "^HSI": {"name": "香港恆生指數", "em": "100.HSI", "tv": "HSI:HSI"},
@@ -1778,12 +1785,15 @@ def fetch_intraday_series(raw_symbol: str):
                         ms = _safe_float(b.get("tradeTimeinMills"))
                         t_lbl = _fmt_tw_hhmm(ms / 1000.0) if ms else ""
                         points.append({"t": t_lbl, "v": round(v, 2)})
-        elif sym in ("NQ=F", "GC=F", "BZ=F", "TWD=X"):
+        elif sym in ("NQ=F", "GC=F", "BZ=F", "TWD=X", "^DJI", "^IXIC", "^SOX"):
             cnbc_map = {
                 "NQ=F": "@ND.1",
                 "GC=F": "@GC.1",
                 "BZ=F": "@LCO.1",
                 "TWD=X": "TWD=",
+                "^DJI": ".DJI",
+                "^IXIC": ".IXIC",
+                "^SOX": ".SOX",
             }
             csym = urllib.parse.quote(cnbc_map[sym], safe="")
             url = f"https://ts-api.cnbc.com/harmony/app/charts/1D.json?symbol={csym}"
@@ -3267,6 +3277,7 @@ def fetch_batch_quotes(symbols):
     result = {}
     to_fetch_macros = []
     to_fetch_asia = []
+    to_fetch_us = []
     to_fetch_tw = []
     need_btc = False
     need_fx = False
@@ -3274,7 +3285,7 @@ def fetch_batch_quotes(symbols):
     with _CACHE_LOCK:
         for sym in symbols:
             cached = _QUOTE_CACHE.get(sym)
-            is_tw = sym not in ("BTC-USD", "NQ=F", "GC=F", "BZ=F", "TWD=X") and sym not in ASIA_SYMBOLS_SET
+            is_tw = sym not in ("BTC-USD", "NQ=F", "GC=F", "BZ=F", "TWD=X") and sym not in ASIA_SYMBOLS_SET and sym not in US_SYMBOLS_SET
             ttl = TWSE_CACHE_TTL_SEC if is_tw else CACHE_TTL_SEC
             if cached and (now - cached["fetched_at"]) < ttl:
                 result[sym] = cached["data"]
@@ -3284,18 +3295,22 @@ def fetch_batch_quotes(symbols):
                 need_fx = True
             elif sym in ASIA_SYMBOLS_SET:
                 to_fetch_asia.append(sym)
+            elif sym in US_SYMBOLS_SET:
+                to_fetch_us.append(sym)
             elif sym in ("NQ=F", "GC=F", "BZ=F"):
                 to_fetch_macros.append(sym)
             else:
                 to_fetch_tw.append(sym)
 
-    if to_fetch_macros or to_fetch_asia or to_fetch_tw or need_btc or need_fx:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    if to_fetch_macros or to_fetch_asia or to_fetch_us or to_fetch_tw or need_btc or need_fx:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             futs = []
             if to_fetch_macros:
                 futs.append(pool.submit(fetch_sina_futures, to_fetch_macros))
             if to_fetch_asia:
                 futs.append(pool.submit(fetch_asia_markets, to_fetch_asia))
+            if to_fetch_us:
+                futs.append(pool.submit(fetch_cnbc_macros, to_fetch_us))
             if need_btc:
                 futs.append(pool.submit(fetch_binance_btc))
             if need_fx:

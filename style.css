@@ -579,6 +579,33 @@ body {
   color: #38bdf8;
 }
 
+.tag-us {
+  background: rgba(129, 140, 248, 0.2);
+  color: #a5b4fc;
+}
+
+.us-toggle-btn {
+  border-color: rgba(129, 140, 248, 0.4);
+  background: rgba(129, 140, 248, 0.12);
+  color: #c7d2fe;
+}
+
+.us-toggle-btn:hover {
+  background: rgba(129, 140, 248, 0.22);
+  border-color: #818cf8;
+  color: #eef2ff;
+}
+
+.us-toggle-btn.active {
+  background: rgba(129, 140, 248, 0.28);
+  border-color: #818cf8;
+  color: #fff;
+}
+
+.macro-grid.us-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 /* 亞洲市場可收合按鈕與容器 */
 .asia-toggle-btn {
   display: inline-flex;
