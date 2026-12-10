@@ -922,8 +922,39 @@ body {
 
 .market-state,
 .fx-inverse {
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   color: var(--text-secondary);
+}
+
+.market-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.market-state.is-live {
+  background: rgba(34, 211, 107, 0.12);
+  border-color: rgba(34, 211, 107, 0.32);
+  color: #4ade80;
+}
+
+.market-state.is-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22d36b;
+  box-shadow: 0 0 6px rgba(34, 211, 107, 0.8);
+}
+
+.market-state.is-closed {
+  color: var(--text-muted);
 }
 
 .stats-grid {

@@ -608,13 +608,17 @@
       symbol === "NQ=F" ||
       symbol === "GC=F" ||
       symbol === "BTC-USD" ||
-      ASIA_SYMBOLS.includes(symbol)
+      ASIA_SYMBOLS.includes(symbol) ||
+      US_SYMBOLS.includes(symbol)
     ) {
       const stateEl = document.getElementById(`state-${symbol}`);
       if (stateEl) {
+        const isLiveState = isSimMode || symbol === "BTC-USD" || quote.marketState === "REGULAR";
         stateEl.textContent = isSimMode
-          ? "模擬即時跳動"
-          : (symbol === "BTC-USD" ? "24H 即時交易" : marketStateLabel(quote.marketState));
+          ? "模擬即時"
+          : (symbol === "BTC-USD" ? "24H 即時" : marketStateLabel(quote.marketState));
+        stateEl.classList.toggle("is-live", isLiveState);
+        stateEl.classList.toggle("is-closed", !isLiveState);
       }
     } else if (symbol === "TWD=X") {
       const invEl = document.getElementById("fxInverse");

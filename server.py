@@ -1151,6 +1151,25 @@ ASIA_META = {
 }
 
 
+def _get_asia_market_state(sym: str) -> str:
+    """依台灣時間 (UTC+8) 精準判斷亞洲五大股市目前是否為正規盤中交易時段"""
+    tw_tm = time.gmtime(time.time() + 8 * 3600)
+    if tw_tm.tm_wday >= 5:
+        return "CLOSED"
+    hhmm = tw_tm.tm_hour * 100 + tw_tm.tm_min
+    if sym == "^N225":
+        return "REGULAR" if (800 <= hhmm <= 1030 or 1130 <= hhmm <= 1430) else "CLOSED"
+    if sym == "^KS11":
+        return "REGULAR" if (800 <= hhmm <= 1430) else "CLOSED"
+    if sym == "^HSI":
+        return "REGULAR" if (930 <= hhmm <= 1200 or 1300 <= hhmm <= 1600) else "CLOSED"
+    if sym == "000001.SS":
+        return "REGULAR" if (930 <= hhmm <= 1130 or 1300 <= hhmm <= 1500) else "CLOSED"
+    if sym == "^VNINDEX":
+        return "REGULAR" if (1000 <= hhmm <= 1230 or 1400 <= hhmm <= 1545) else "CLOSED"
+    return "CLOSED"
+
+
 def fetch_asia_markets(requested_asia):
     """零延遲亞洲五大股市引擎：優先 TradingView Global Scanner (極速0.15s/零延遲) → 備援東方財富 → 備援 CNBC"""
     if not requested_asia:
@@ -1199,7 +1218,7 @@ def fetch_asia_markets(requested_asia):
                     "low": round(low_p, 2),
                     "volume": None,
                     "currency": "PTS",
-                    "marketState": "REGULAR",
+                    "marketState": _get_asia_market_state(orig_sym),
                     "timestamp": int(time.time()),
                     "sparkline": sparkline,
                     "source": "TradingView即時",
@@ -1261,7 +1280,7 @@ def fetch_asia_markets(requested_asia):
                         "low": round(low_p, 2) if low_p is not None else round(price, 2),
                         "volume": None,
                         "currency": "PTS",
-                        "marketState": "REGULAR",
+                        "marketState": _get_asia_market_state(orig_sym),
                         "timestamp": int(time.time()),
                         "sparkline": sparkline,
                         "source": "EastMoney即時",
@@ -1800,12 +1819,26 @@ def fetch_intraday_series(raw_symbol: str):
             data = _http_get_json(url, timeout=4.5)
             bars = data.get("barData", {}).get("priceBars") or []
             decimals = 4 if sym == "TWD=X" else 2
+            # 美股三大指數（道瓊 / 納斯達克 / 費城半導體）：嚴格只取「最新單一交易日 09:30-16:00 美東盤中」走勢，排除前日與盤前盤後
+            if sym in US_SYMBOLS_SET and bars:
+                us_dates = sorted({str(b.get("tradeTime", ""))[:8] for b in bars if len(str(b.get("tradeTime", ""))) >= 12})
+                if us_dates:
+                    latest_us_date = us_dates[-1]
+                    reg_bars = [
+                        b for b in bars
+                        if str(b.get("tradeTime", "")).startswith(latest_us_date)
+                        and "0930" <= str(b.get("tradeTime", ""))[8:12] <= "1600"
+                    ]
+                    if reg_bars:
+                        bars = reg_bars
             for b in bars:
                 v = _safe_float(b.get("close"))
                 if v is not None:
                     ms = _safe_float(b.get("tradeTimeinMills"))
                     t_lbl = _fmt_tw_hhmm(ms / 1000.0) if ms else ""
                     points.append({"t": t_lbl, "v": round(v, decimals)})
+            if len(points) == 1:
+                points.append(points[0])
         else:
             if sym == "^TWII":
                 csym = "TWS:TSE01:INDEX"
