@@ -2245,14 +2245,14 @@
   }
 
   // ==================== 三竹風格五檔報價彈窗 ====================
-  function formatOrderbookPriceCell(price, prevClose, limitUp, limitDown, dayHigh, dayLow) {
+  function formatOrderbookPriceCell(price, prevClose, limitUp, limitDown, dayHigh, dayLow, side) {
     if (price === null || price === undefined || Number.isNaN(Number(price))) {
       return `<span style="color:var(--text-muted)">--</span>`;
     }
     const p = Number(price);
     const txt = formatNum(p, 2);
 
-    // 三竹五檔慣例：若該價位剛好為當日最高價加「H」，當日最低價加「L」
+    // 三竹五檔慣例：委買價把 H/L 放數字左邊，委賣價把 H/L 放數字右邊
     let hlBadges = "";
     if (dayHigh !== null && dayHigh !== undefined && Number(dayHigh) > 0 && Math.abs(p - Number(dayHigh)) < 0.001) {
       hlBadges += `<span class="ob-hl-tag ob-hl-h" title="當日最高價">H</span>`;
@@ -2269,6 +2269,9 @@
     } else {
       const cls = p > prevClose ? "is-up" : p < prevClose ? "is-down" : "";
       priceSpan = `<span class="${cls}">${txt}</span>`;
+    }
+    if (side === "bid") {
+      return `<span class="ob-price-inner">${hlBadges}${priceSpan}</span>`;
     }
     return `<span class="ob-price-inner">${priceSpan}${hlBadges}</span>`;
   }
@@ -2364,8 +2367,8 @@
         const askPct = Math.min(100, Math.round(((row.askVol || 0) / maxVol) * 100));
         const bidVolTxt = row.bidVol ? Number(row.bidVol).toLocaleString("en-US") : "--";
         const askVolTxt = row.askVol ? Number(row.askVol).toLocaleString("en-US") : "--";
-        const bidPriceHtml = formatOrderbookPriceCell(row.bid, data.previousClose, data.limitUp, data.limitDown, data.high, data.low);
-        const askPriceHtml = formatOrderbookPriceCell(row.ask, data.previousClose, data.limitUp, data.limitDown, data.high, data.low);
+        const bidPriceHtml = formatOrderbookPriceCell(row.bid, data.previousClose, data.limitUp, data.limitDown, data.high, data.low, "bid");
+        const askPriceHtml = formatOrderbookPriceCell(row.ask, data.previousClose, data.limitUp, data.limitDown, data.high, data.low, "ask");
 
         // 三竹風格：以同價位比對前一秒委買／委賣張數增減 (+/-)
         const bpKey = row.bid !== null && row.bid !== undefined ? String(row.bid) : "";
