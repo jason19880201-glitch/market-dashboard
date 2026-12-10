@@ -1868,21 +1868,138 @@ def fetch_batch_intraday(symbols):
 
 
 def fetch_top_volume_100(limit: int = 100):
-    """取得台股當日成交量前 100 檔（包含上市、上櫃與 ETF），優先 TradingView 台股即時掃描（雲端不擋 IP），備援 WantGoo"""
+    """取得台股當日成交量前 100 檔（包含上市、上櫃與 ETF），優先 Yahoo 股市即時排行（雲端與本機皆不擋 IP），備援 TradingView / WantGoo"""
     now = time.time()
     with _CACHE_LOCK:
-        if _TOP_VOLUME_CACHE["items"] and (now - _TOP_VOLUME_CACHE["fetched_at"]) < 2.0:
+        if _TOP_VOLUME_CACHE["items"] and (now - _TOP_VOLUME_CACHE["fetched_at"]) < 4.0:
             return {
                 "ok": True,
                 "count": len(_TOP_VOLUME_CACHE["items"][:limit]),
                 "items": _TOP_VOLUME_CACHE["items"][:limit],
-                "source": _TOP_VOLUME_CACHE.get("source", "TradingView 台股即時"),
+                "source": _TOP_VOLUME_CACHE.get("source", "Yahoo 股市即時排行"),
             }
 
     with _CATALOG_LOCK:
         cat_map = dict(CATALOG_BY_CODE)
 
-    # 1. 主來源：TradingView Taiwan Scanner（0.3s、0 秒延遲、雲端伺服器完全不擋 IP）
+    # 1. 主來源：Yahoo 股市即時成交量排行（上市 TAI + 上櫃 TWO 並行抓取，0.75s，含精誠漲跌停標記，雲端不擋 IP）
+    try:
+        def _fetch_yahoo_rank_exch(exch):
+            url = f"https://tw.stock.yahoo.com/rank/volume?exchange={exch}"
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=8.0, context=SSL_CTX) as resp:
+                html = resp.read().decode("utf-8", errors="replace")
+            dec = json.JSONDecoder()
+            pos = 0
+            best = []
+            while True:
+                idx = html.find('"list":[{"change"', pos)
+                if idx == -1:
+                    idx = html.find('"list":[', pos)
+                if idx == -1:
+                    break
+                arr_start = html.find("[", idx)
+                try:
+                    obj, _ = dec.raw_decode(html, arr_start)
+                    if isinstance(obj, list) and len(obj) > len(best) and obj and isinstance(obj[0], dict) and "volK" in obj[0]:
+                        best = obj
+                except Exception:
+                    pass
+                pos = idx + 8
+            return best
+
+        raw_list = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            for part in pool.map(_fetch_yahoo_rank_exch, ["TAI", "TWO"]):
+                if part:
+                    raw_list.extend(part)
+
+        rows = []
+        seen_codes = set()
+        for r in raw_list:
+            sym_raw = str(r.get("symbol") or "").strip().upper()
+            code = sym_raw.replace(".TWO", "").replace(".TW", "")
+            if not code or code in seen_codes or not _is_valid_tw_stock_or_etf(code):
+                continue
+            seen_codes.add(code)
+
+            vol_k = _safe_float(r.get("volK"), 0.0)
+            if not vol_k or vol_k <= 0:
+                continue
+            price = _safe_float(r.get("price"))
+            prev_close = _safe_float(r.get("previousClose"))
+            if price is None or price <= 0:
+                price = prev_close
+            if price is None:
+                continue
+            if prev_close is None or prev_close <= 0:
+                prev_close = price
+
+            change = _safe_float(r.get("change"), price - prev_close)
+            pct_str = str(r.get("changePercent") or "").replace("%", "").replace("+", "").strip()
+            change_pct = _safe_float(pct_str, (change / prev_close * 100.0) if prev_close else 0.0)
+            open_p = _safe_float(r.get("regularMarketOpen") or r.get("open"), prev_close)
+            high_p = _safe_float(r.get("regularMarketDayHigh") or r.get("dayHigh"), max(price, prev_close))
+            low_p = _safe_float(r.get("regularMarketDayLow") or r.get("dayLow"), min(price, prev_close))
+            turnover_k = _safe_float(r.get("turnoverK"), 0.0)
+            amt_m = round((turnover_k or 0.0) / 1000.0, 2)
+
+            info = cat_map.get(code)
+            if info:
+                sym = info["symbol"]
+                name = info["name"]
+                market = info["market"]
+                sector = SUB_SECTOR_OVERRIDES.get(code) or info.get("sector") or market
+            else:
+                sym = sym_raw if (sym_raw.endswith(".TW") or sym_raw.endswith(".TWO")) else f"{code}.TW"
+                name = str(r.get("symbolName") or r.get("name") or code)
+                market = "ETF" if code.startswith("00") else ("上櫃" if sym.endswith(".TWO") else "上市")
+                sector = SUB_SECTOR_OVERRIDES.get(code) or market
+
+            rows.append({
+                "code": code,
+                "symbol": sym,
+                "name": name,
+                "market": market,
+                "sector": sector,
+                "price": round(price, 2),
+                "previousClose": round(prev_close, 2),
+                "change": round(change, 2),
+                "changePercent": round(change_pct, 2),
+                "open": round(open_p, 2) if open_p is not None else round(prev_close, 2),
+                "high": round(high_p, 2) if high_p is not None else round(price, 2),
+                "low": round(low_p, 2) if low_p is not None else round(price, 2),
+                "limitUp": None,
+                "limitDown": None,
+                "isLimitUp": bool(r.get("limitUp")),
+                "isLimitDown": bool(r.get("limitDown")),
+                "volumeLots": int(round(vol_k)),
+                "amountMillion": amt_m,
+                "ok": True,
+            })
+
+        if rows:
+            rows.sort(key=lambda x: x["volumeLots"], reverse=True)
+            top_items = rows[:max(limit, 100)]
+            for idx, item in enumerate(top_items, 1):
+                item["rank"] = idx
+
+            with _CACHE_LOCK:
+                _TOP_VOLUME_CACHE["fetched_at"] = time.time()
+                _TOP_VOLUME_CACHE["items"] = top_items
+                _TOP_VOLUME_CACHE["source"] = "Yahoo 股市即時排行"
+
+            return {
+                "ok": True,
+                "count": len(top_items[:limit]),
+                "items": top_items[:limit],
+                "serverTime": int(time.time() * 1000),
+                "source": "Yahoo 股市即時排行",
+            }
+    except Exception:
+        pass
+
+    # 2. 備援來源 1：TradingView Taiwan Scanner
     try:
         payload = json.dumps({
             "filter": [{"left": "exchange", "operation": "in_range", "right": ["TWSE", "TPEX"]}],
