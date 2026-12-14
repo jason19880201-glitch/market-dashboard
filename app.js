@@ -280,6 +280,18 @@
     });
   }
 
+  function formatTradeTime(tsSec) {
+    if (!tsSec || Number.isNaN(Number(tsSec))) return "";
+    const d = new Date(Number(tsSec) * 1000);
+    return d.toLocaleTimeString("zh-TW", {
+      timeZone: "Asia/Taipei",
+      hour12: false,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  }
+
   function formatNum(val, decimals = 2) {
     if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
     return Number(val).toLocaleString("en-US", {
@@ -989,7 +1001,13 @@
             </div>
 
             <div class="stock-price-block" style="margin-bottom:6px">
-              <div class="stock-price mono"><span data-field="tick-arrow"></span><span data-field="price">--.--</span></div>
+              <div class="stock-price-wrap">
+                <div class="stock-price mono"><span data-field="tick-arrow"></span><span data-field="price">--.--</span></div>
+                <div class="stock-trade-time-stack">
+                  <b class="mono" data-field="trade-time">--:--:--</b>
+                  <span>最後成交時間</span>
+                </div>
+              </div>
               <span class="change-pill mono" data-field="change">載入中...</span>
             </div>
 
@@ -1716,7 +1734,15 @@
           <td style="font-weight:600"><span data-field="name">${name}</span> <span class="limit-lamp hidden" data-field="lamp" style="margin-left:6px"></span></td>
           <td><span class="asset-tag ${tagClass}" data-field="market" title="${market}">${sector}</span></td>
           <td><div class="list-spark" data-field="spark" data-compact="1"></div></td>
-          <td class="num mono" style="font-weight:700;font-size:0.96rem"><span data-field="tick-arrow" style="margin-right:4px"></span><span data-field="price">--.--</span></td>
+          <td class="num mono">
+            <div class="list-price-wrap">
+              <span style="font-weight:700;font-size:0.96rem"><span data-field="tick-arrow" style="margin-right:4px"></span><span data-field="price">--.--</span></span>
+              <span class="stock-trade-time-stack">
+                <b class="mono" data-field="trade-time">--:--:--</b>
+                <span>最後成交時間</span>
+              </span>
+            </div>
+          </td>
           <td class="num"><span class="change-pill mono" data-field="change">載入中...</span></td>
           <td class="num mono" data-field="open">--</td>
           <td class="num mono" data-field="hl">-- / --</td>
@@ -1764,6 +1790,7 @@
   function updateStockCardDom(container, quote, allowFlash = true) {
     if (!container || !quote) return;
     const priceEl = container.querySelector('[data-field="price"]');
+    const tradeTimeEl = container.querySelector('[data-field="trade-time"]');
     const tickArrowEl = container.querySelector('[data-field="tick-arrow"]');
     const changeEl = container.querySelector('[data-field="change"]');
     const stateEl = container.querySelector('[data-field="state"]');
@@ -1853,6 +1880,11 @@
       else if (isLimitDown) priceEl.classList.add("price-limit-pill-down");
       else if (trend > 0) priceEl.classList.add("is-up");
       else if (trend < 0) priceEl.classList.add("is-down");
+    }
+
+    if (tradeTimeEl) {
+      const tt = isSimMode ? formatTime() : formatTradeTime(quote.tradeTimestamp);
+      tradeTimeEl.textContent = tt || "--:--:--";
     }
 
     if (changeEl) {
@@ -2356,6 +2388,10 @@
     obPrice.classList.remove("is-up", "is-down");
     if (trend > 0) obPrice.classList.add("is-up");
     else if (trend < 0) obPrice.classList.add("is-down");
+    const obTradeTimeEl = document.getElementById("obTradeTime");
+    if (obTradeTimeEl) {
+      obTradeTimeEl.textContent = (isSimMode ? formatTime() : formatTradeTime(data.tradeTimestamp)) || "--:--:--";
+    }
 
     obChange.textContent = `${arrow} ${sign}${formatNum(data.change, 2)} (${sign}${formatNum(data.changePercent, 2)}%)`;
     obChange.classList.remove("is-up", "is-down");

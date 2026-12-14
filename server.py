@@ -1718,6 +1718,7 @@ def fetch_orderbook(raw_symbol: str):
                     "orderbook": levels,
                     "totalBidVol": total_bid,
                     "totalAskVol": total_ask,
+                    "tradeTimestamp": _parse_iso_utc_ts(item.get("regularMarketTime")),
                     "timestamp": int(time.time()),
                     "source": "Yahoo精誠即時五檔",
                 }

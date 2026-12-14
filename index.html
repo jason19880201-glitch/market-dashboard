@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=20261210i" />
+  <link rel="stylesheet" href="style.css?v=20261214c" />
 </head>
 <body data-color-mode="tw">
   <div class="app-shell">
@@ -688,7 +688,13 @@
       <!-- 價格與當日重點摘要 -->
       <div class="ob-summary">
         <div class="ob-price-col">
-          <div class="ob-price mono" id="obPrice">--.--</div>
+          <div class="stock-price-wrap">
+            <div class="ob-price mono" id="obPrice">--.--</div>
+            <div class="stock-trade-time-stack ob-trade-time-stack">
+              <b class="mono" id="obTradeTime">--:--:--</b>
+              <span>最後成交時間</span>
+            </div>
+          </div>
           <div class="ob-change mono" id="obChange">--</div>
           <div class="ob-limits mono">
             <span class="limit-chip limit-up" id="obLimitUp">漲停 --</span>
@@ -768,6 +774,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261210i"></script>
+  <script src="app.js?v=20261214c"></script>
 </body>
 </html>
