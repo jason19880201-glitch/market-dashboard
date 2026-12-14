@@ -367,17 +367,13 @@
       return [x, y];
     });
 
-    // 使用平滑折線路徑
-    let linePath = `M ${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+    // 使用精準折線路徑，確保每個時間點座標與滑鼠十字準線 100% 重合
+    let linePath = `M ${coords[0][0].toFixed(2)},${coords[0][1].toFixed(2)}`;
     for (let i = 1; i < coords.length; i++) {
-      const prev = coords[i - 1];
       const curr = coords[i];
-      const midX = ((prev[0] + curr[0]) / 2).toFixed(1);
-      const midY = ((prev[1] + curr[1]) / 2).toFixed(1);
-      linePath += ` Q ${prev[0].toFixed(1)},${prev[1].toFixed(1)} ${midX},${midY}`;
+      linePath += ` L ${curr[0].toFixed(2)},${curr[1].toFixed(2)}`;
     }
     const last = coords[coords.length - 1];
-    linePath += ` L ${last[0].toFixed(1)},${last[1].toFixed(1)}`;
 
     const areaPath =
       `${linePath} L ${last[0].toFixed(1)},${h} L ${coords[0][0].toFixed(1)},${h} Z`;
@@ -404,7 +400,8 @@
       `;
 
     return `
-      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"
+           data-w="${w}" data-h="${h}" data-padx="${padX}" data-pady="${padY}" data-min="${min}" data-range="${range}">
         <defs>
           <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${colorVar}" stop-opacity="0.32" />
@@ -468,23 +465,42 @@
       const pts = getCurvePoints(sym, quote);
       if (pts.length < 2) return;
 
-      const rect = box.getBoundingClientRect();
-      const relX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-      const ratio = rect.width > 0 ? relX / rect.width : 0;
+      const svgEl = box.querySelector("svg");
+      if (!svgEl) return;
+      const boxRect = box.getBoundingClientRect();
+      const svgRect = svgEl.getBoundingClientRect();
+      if (svgRect.width <= 0 || svgRect.height <= 0) return;
+
+      const w = Number(svgEl.dataset.w) || 340;
+      const h = Number(svgEl.dataset.h) || 80;
+      const padX = Number(svgEl.dataset.padx) || 4;
+      const padY = Number(svgEl.dataset.pady) || 8;
+      const usableW = Math.max(1, w - padX * 2);
+
+      // 依 SVG 實際繪圖區域反推精確點位索引
+      const svgX = ((e.clientX - svgRect.left) / svgRect.width) * w;
+      const ratio = Math.max(0, Math.min(1, (svgX - padX) / usableW));
       const idx = Math.max(0, Math.min(pts.length - 1, Math.round(ratio * (pts.length - 1))));
       const pt = pts[idx];
 
-      // 計算對應 Y 座標（與 SVG 相同比例）
+      // 使用與 buildIntradayChartSVG 完全一致的 min / range / padY 座標公式
       const prevClose = quote && quote.previousClose !== undefined ? Number(quote.previousClose) : null;
-      const allVals = pts.map((p) => p.v);
-      if (prevClose !== null && !Number.isNaN(prevClose)) allVals.push(prevClose);
-      const min = Math.min(...allVals);
-      const max = Math.max(...allVals);
-      const range = max - min || (Math.abs(max) * 0.01 || 1);
-      const padY = 8;
-      const normY = 1 - (pt.v - min) / range;
-      const dotTopPx = padY + normY * Math.max(4, rect.height - padY * 2);
-      const dotLeftPx = (idx / (pts.length - 1)) * rect.width;
+      let min = Number(svgEl.dataset.min);
+      let range = Number(svgEl.dataset.range);
+      if (Number.isNaN(min) || Number.isNaN(range) || range <= 0) {
+        const allVals = pts.map((p) => p.v);
+        if (prevClose !== null && !Number.isNaN(prevClose)) allVals.push(prevClose);
+        min = Math.min(...allVals);
+        const max = Math.max(...allVals);
+        range = max - min || (Math.abs(max) * 0.01 || 1);
+      }
+
+      const cxSvg = padX + (idx / (pts.length - 1)) * usableW;
+      const cySvg = h - padY - ((pt.v - min) / range) * (h - padY * 2);
+      const offsetX = svgRect.left - boxRect.left - box.clientLeft;
+      const offsetY = svgRect.top - boxRect.top - box.clientTop;
+      const dotLeftPx = offsetX + (cxSvg / w) * svgRect.width;
+      const dotTopPx = offsetY + (cySvg / h) * svgRect.height;
 
       let line = box.querySelector(".chart-hover-line");
       if (!line) {
