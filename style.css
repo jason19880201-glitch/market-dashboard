@@ -2867,12 +2867,12 @@ body {
 
 /* 自選股卡片與四格數據微面板 */
 .stocks-grid {
-  grid-template-columns: repeat(auto-fill, minmax(276px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(308px, 1fr));
   gap: 13px;
 }
 
 .stock-card {
-  padding: 13px 15px 12px;
+  padding: 12px 12px 11px;
 }
 
 .stock-code {
@@ -2887,16 +2887,29 @@ body {
   letter-spacing: 0.01em;
 }
 
+.stock-price-block {
+  gap: 6px;
+}
+
+.stock-price-wrap {
+  gap: 5px;
+}
+
 .stock-price {
-  font-size: 1.54rem;
+  font-size: 1.38rem;
   font-weight: 800;
   letter-spacing: -0.025em;
+  gap: 4px;
 }
 
 .stock-card .change-pill {
-  font-size: 0.79rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  padding: 3px 8px;
+  padding: 2px 7px;
+  margin-left: auto;
+  margin-right: -2px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .stock-chart-box {
