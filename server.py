@@ -1171,21 +1171,28 @@ def _get_asia_market_state(sym: str) -> str:
 
 
 def fetch_asia_markets(requested_asia):
-    """零延遲亞洲五大股市引擎：優先 TradingView Global Scanner (極速0.15s/零延遲) → 備援東方財富 → 備援 CNBC"""
+    """零延遲亞洲五大股市引擎：
+    1. 優先 TradingView Global Scanner，且僅採納 mode == 'streaming' 的真正 0 秒即時標的（港股 HSI:HSI / 韓股 KRX:KOSPI / 日經 TVC:NI225），自動跳過 15 分鐘延遲的 SSE/HOSE
+    2. 次優先新浪即時行情（sh000001 上證 0 秒即時、rt_hkHSI / b_KOSPI / b_NKY / b_VNINDEX，本機與 Render 雲端皆不擋 IP）
+    3. 最後備援東方財富 / CNBC"""
     if not requested_asia:
         return {}
 
     out = {}
 
-    # 1. 主來源：TradingView Global Scanner（單次 0.15s 批次取得 5 國零延遲報價）
+    # 1. 主來源：TradingView Global Scanner（僅取 streaming 零延遲標的：HSI / KOSPI / NI225）
     try:
-        tv_to_orig = {ASIA_META[s]["tv"]: s for s in requested_asia if s in ASIA_META}
+        tv_to_orig = {
+            ASIA_META[s]["tv"]: s
+            for s in requested_asia
+            if s in ASIA_META and s in ("^HSI", "^KS11", "^N225")
+        }
         if tv_to_orig:
             req = urllib.request.Request(
                 "https://scanner.tradingview.com/global/scan",
                 data=json.dumps({
                     "symbols": {"tickers": list(tv_to_orig.keys())},
-                    "columns": ["close", "change", "change_abs", "open", "high", "low"],
+                    "columns": ["close", "change", "change_abs", "open", "high", "low", "update_mode"],
                 }).encode("utf-8"),
                 headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
             )
@@ -1194,7 +1201,9 @@ def fetch_asia_markets(requested_asia):
             for row in td.get("data") or []:
                 orig_sym = tv_to_orig.get(row.get("s"))
                 vals = row.get("d") or []
-                if not orig_sym or len(vals) < 6 or vals[0] is None:
+                if not orig_sym or len(vals) < 7 or vals[0] is None:
+                    continue
+                if str(vals[6] or "") != "streaming":
                     continue
                 price = float(vals[0])
                 change_pct = float(vals[1] or 0.0)
@@ -1227,7 +1236,104 @@ def fetch_asia_markets(requested_asia):
     except Exception:
         pass
 
-    # 2. 備援 1：東方財富即時推播
+    # 2. 零延遲補齊（上證 000001.SS 主力 + Render 雲端五國全即時）：新浪即時行情
+    missing = [s for s in requested_asia if s not in out]
+    if missing:
+        sina_asia_map = {
+            "^HSI": "rt_hkHSI",
+            "000001.SS": "sh000001",
+            "^KS11": "b_KOSPI",
+            "^N225": "b_NKY",
+            "^VNINDEX": "b_VNINDEX",
+        }
+        req_keys = [sina_asia_map[s] for s in missing if s in sina_asia_map]
+        key_to_orig = {sina_asia_map[s]: s for s in missing if s in sina_asia_map}
+        if req_keys:
+            try:
+                url = f"https://hq.sinajs.cn/list={','.join(req_keys)}"
+                req = urllib.request.Request(
+                    url,
+                    headers={"User-Agent": USER_AGENT, "Referer": "https://finance.sina.com.cn/"},
+                )
+                with urllib.request.urlopen(req, timeout=3.5, context=SSL_CTX) as resp:
+                    raw_text = resp.read().decode("gbk", errors="ignore")
+                for line in raw_text.splitlines():
+                    if "hq_str_" not in line or '="' not in line:
+                        continue
+                    skey = line.split("hq_str_", 1)[1].split("=", 1)[0].strip()
+                    orig_sym = key_to_orig.get(skey)
+                    if not orig_sym:
+                        continue
+                    payload = line.split('="', 1)[1].rsplit('"', 1)[0]
+                    parts = payload.split(",")
+                    price = prev_close = open_p = high_p = low_p = change = change_pct = None
+
+                    if skey == "sh000001" and len(parts) >= 6:
+                        open_p = _safe_float(parts[1])
+                        prev_close = _safe_float(parts[2])
+                        price = _safe_float(parts[3])
+                        high_p = _safe_float(parts[4])
+                        low_p = _safe_float(parts[5])
+                    elif skey == "rt_hkHSI" and len(parts) >= 9:
+                        open_p = _safe_float(parts[2])
+                        prev_close = _safe_float(parts[3])
+                        high_p = _safe_float(parts[4])
+                        low_p = _safe_float(parts[5])
+                        price = _safe_float(parts[6])
+                        change = _safe_float(parts[7])
+                        change_pct = _safe_float(parts[8])
+                    elif skey in ("b_KOSPI", "b_NKY", "b_VNINDEX") and len(parts) >= 4:
+                        price = _safe_float(parts[1])
+                        change = _safe_float(parts[2])
+                        change_pct = _safe_float(parts[3])
+                        if len(parts) >= 12:
+                            open_p = _safe_float(parts[8])
+                            prev_close = _safe_float(parts[9])
+                            high_p = _safe_float(parts[10])
+                            low_p = _safe_float(parts[11])
+                        elif price is not None and change is not None:
+                            prev_close = price - change
+
+                    if price is None or price <= 0:
+                        continue
+                    if prev_close is None or prev_close <= 0:
+                        prev_close = (price - change) if change is not None else price
+                    if change is None:
+                        change = price - prev_close
+                    if change_pct is None:
+                        change_pct = (change / prev_close * 100.0) if prev_close else 0.0
+                    if open_p is None or open_p <= 0:
+                        open_p = prev_close
+                    if high_p is None or high_p <= 0:
+                        high_p = max(price, prev_close)
+                    if low_p is None or low_p <= 0:
+                        low_p = min(price, prev_close)
+
+                    sparkline = _update_sparkline(orig_sym, price, prev_close, open_p, low_p, high_p)
+                    out[orig_sym] = {
+                        "symbol": orig_sym,
+                        "code": orig_sym,
+                        "name": ASIA_META[orig_sym]["name"],
+                        "market": "亞洲股市",
+                        "price": round(price, 2),
+                        "previousClose": round(prev_close, 2),
+                        "change": round(change, 2),
+                        "changePercent": round(change_pct, 2),
+                        "open": round(open_p, 2),
+                        "high": round(high_p, 2),
+                        "low": round(low_p, 2),
+                        "volume": None,
+                        "currency": "PTS",
+                        "marketState": _get_asia_market_state(orig_sym),
+                        "timestamp": int(time.time()),
+                        "sparkline": sparkline,
+                        "source": "Sina即時",
+                        "ok": True,
+                    }
+            except Exception:
+                pass
+
+    # 3. 備援 1：東方財富即時推播
     missing = [s for s in requested_asia if s not in out]
     if missing:
         try:
