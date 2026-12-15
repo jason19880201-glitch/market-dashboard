@@ -2184,9 +2184,36 @@ body {
   border-radius: 10px;
   background: rgba(9, 13, 23, 0.78);
   border: 1px solid var(--border);
-  cursor: crosshair;
+  cursor: grab;
   user-select: none;
   overflow: visible;
+}
+
+.tech-kline-wrap.is-panning {
+  cursor: grabbing;
+}
+
+.kline-svg-holder {
+  width: 100%;
+  height: 100%;
+}
+
+.tech-reset-btn {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.tech-reset-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  color: #fff;
 }
 
 .tech-kline-wrap svg {
@@ -2288,6 +2315,44 @@ body {
 
 .kline-tooltip-row b {
   font-weight: 700;
+}
+
+.macro-card[data-symbol],
+.mini-index-card[data-symbol] {
+  cursor: pointer;
+}
+
+.tech-period-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border-strong);
+  margin-right: 4px;
+}
+
+.tech-period-btn {
+  padding: 2px 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.tech-period-btn:hover {
+  color: var(--text-primary);
+}
+
+.tech-period-btn.active {
+  background: var(--accent);
+  color: #070b14;
 }
 
 .tech-legend {

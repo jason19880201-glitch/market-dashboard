@@ -95,7 +95,9 @@
   let lastObAskDeltaByPrice = {};
   let fundamentalsCache = {};
   let technicalCache = {};
-  let inFlightTechSymbol = null;
+  let inFlightTechKey = null;
+  let activeTechPeriod = "D"; // "D" | "W" | "M"
+  let isIndicatorModal = false;
   let stockChipsCache = {};
   let inFlightChipsSymbol = null;
   let draggedSlotId = null;
@@ -3010,7 +3012,7 @@
     return { svg, meta: { w, h, priceH, padX, padY, minP, maxP, rangeP, stepX } };
   }
 
-  function formatKlineReadoutHtml(candles, idx) {
+  function formatKlineReadoutHtml(candles, idx, decimals = 2) {
     const b = candles[idx];
     if (!b) return "";
     const prevC = idx > 0 ? candles[idx - 1].c : b.o;
@@ -3018,22 +3020,34 @@
     const chgPct = prevC ? (chg / prevC) * 100 : 0;
     const cls = chg > 0 ? "is-up" : chg < 0 ? "is-down" : "";
     const sign = chg > 0 ? "+" : "";
-    const volLots = Math.round(b.v || 0).toLocaleString("en-US");
+    const volHtml = b.v && b.v > 0 ? `<span class="kr-item">量<b>${Math.round(b.v).toLocaleString("en-US")}</b></span>` : "";
     return `
       <span class="kr-date">${b.date}</span>
-      <span class="kr-item">開<b>${formatNum(b.o, 2)}</b></span>
-      <span class="kr-item">高<b class="is-up">${formatNum(b.h, 2)}</b></span>
-      <span class="kr-item">低<b class="is-down">${formatNum(b.l, 2)}</b></span>
-      <span class="kr-item">收<b class="${cls}">${formatNum(b.c, 2)} (${sign}${chgPct.toFixed(2)}%)</b></span>
-      <span class="kr-item">量<b>${volLots}張</b></span>
-      ${b.ma5 !== null && b.ma5 !== undefined ? `<span class="kr-item" style="color:#facc15">MA5 <b>${formatNum(b.ma5, 2)}</b></span>` : ""}
-      ${b.ma20 !== null && b.ma20 !== undefined ? `<span class="kr-item" style="color:#38bdf8">MA20 <b>${formatNum(b.ma20, 2)}</b></span>` : ""}
+      <span class="kr-item">開<b>${formatNum(b.o, decimals)}</b></span>
+      <span class="kr-item">高<b class="is-up">${formatNum(b.h, decimals)}</b></span>
+      <span class="kr-item">低<b class="is-down">${formatNum(b.l, decimals)}</b></span>
+      <span class="kr-item">收<b class="${cls}">${formatNum(b.c, decimals)} (${sign}${chgPct.toFixed(2)}%)</b></span>
+      ${volHtml}
+      ${b.ma5 !== null && b.ma5 !== undefined ? `<span class="kr-item" style="color:#facc15">MA5 <b>${formatNum(b.ma5, decimals)}</b></span>` : ""}
+      ${b.ma20 !== null && b.ma20 !== undefined ? `<span class="kr-item" style="color:#38bdf8">MA20 <b>${formatNum(b.ma20, decimals)}</b></span>` : ""}
     `;
   }
 
-  function bindKlineHover(wrap, readoutEl, candles, meta) {
-    if (!wrap || !meta || !Array.isArray(candles) || candles.length < 2) return;
+  function setupInteractiveKline(wrap, readoutEl, rangeEl, resetBtn, allCandles, decimals = 2) {
+    if (!wrap || !Array.isArray(allCandles) || allCandles.length < 2) return;
 
+    const total = allCandles.length;
+    let viewSize = Math.min(45, total);
+    let viewEnd = total; // exclusive end index
+    let currentSlice = [];
+    let currentMeta = null;
+
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartEnd = viewEnd;
+
+    const svgHolder = document.createElement("div");
+    svgHolder.className = "kline-svg-holder";
     const crossV = document.createElement("div");
     crossV.className = "kline-cross-v hidden";
     const crossH = document.createElement("div");
@@ -3045,39 +3059,75 @@
     const tooltip = document.createElement("div");
     tooltip.className = "kline-tooltip mono hidden";
 
+    wrap.innerHTML = "";
+    wrap.appendChild(svgHolder);
     wrap.appendChild(crossV);
     wrap.appendChild(crossH);
     wrap.appendChild(crossDot);
     wrap.appendChild(priceTag);
     wrap.appendChild(tooltip);
 
-    const svgEl = wrap.querySelector("svg");
-    const lastIdx = candles.length - 1;
+    const hideCrosshair = () => {
+      crossV.classList.add("hidden");
+      crossH.classList.add("hidden");
+      crossDot.classList.add("hidden");
+      priceTag.classList.add("hidden");
+      tooltip.classList.add("hidden");
+      if (readoutEl && currentSlice.length > 0) {
+        readoutEl.innerHTML = formatKlineReadoutHtml(currentSlice, currentSlice.length - 1, decimals);
+      }
+    };
 
-    const updateAtClientX = (clientX) => {
+    const renderSlice = () => {
+      viewSize = Math.max(Math.min(18, total), Math.min(Math.min(95, total), viewSize));
+      viewEnd = Math.max(viewSize, Math.min(total, viewEnd));
+      const viewStart = viewEnd - viewSize;
+      currentSlice = allCandles.slice(viewStart, viewEnd);
+      const { svg, meta } = buildDailyKlineSVG(currentSlice);
+      currentMeta = meta;
+      svgHolder.innerHTML = svg;
+
+      if (readoutEl && currentSlice.length > 0) {
+        readoutEl.innerHTML = formatKlineReadoutHtml(currentSlice, currentSlice.length - 1, decimals);
+      }
+      if (rangeEl && currentSlice.length > 0) {
+        rangeEl.textContent = `${currentSlice[0].date} ~ ${currentSlice[currentSlice.length - 1].date}`;
+      }
+      if (resetBtn) {
+        resetBtn.classList.toggle("hidden", viewEnd >= total);
+      }
+    };
+
+    const updateHoverAtClientX = (clientX) => {
+      if (isDragging || !currentMeta || currentSlice.length < 2) return;
+      const svgEl = svgHolder.querySelector("svg");
       const svgRect = svgEl ? svgEl.getBoundingClientRect() : wrap.getBoundingClientRect();
       const wrapRect = wrap.getBoundingClientRect();
       const relX = Math.max(0, Math.min(svgRect.width, clientX - svgRect.left));
-      const svgX = (relX / (svgRect.width || 1)) * meta.w;
-      const rawIdx = Math.floor((svgX - meta.padX) / meta.stepX);
+      const svgX = (relX / (svgRect.width || 1)) * currentMeta.w;
+      const lastIdx = currentSlice.length - 1;
+      const rawIdx = Math.floor((svgX - currentMeta.padX) / currentMeta.stepX);
       const idx = Math.max(0, Math.min(lastIdx, rawIdx));
-      const b = candles[idx];
+      const b = currentSlice[idx];
       if (!b) return;
 
-      const cxSvg = meta.padX + idx * meta.stepX + meta.stepX / 2;
-      const cySvg = meta.padY + (1 - (b.c - meta.minP) / meta.rangeP) * (meta.priceH - meta.padY * 2);
+      const cxSvg = currentMeta.padX + idx * currentMeta.stepX + currentMeta.stepX / 2;
+      const cySvg =
+        currentMeta.padY +
+        (1 - (b.c - currentMeta.minP) / currentMeta.rangeP) * (currentMeta.priceH - currentMeta.padY * 2);
 
-      const leftPx = (svgRect.left - wrapRect.left) + (cxSvg / meta.w) * svgRect.width;
-      const topPx = (svgRect.top - wrapRect.top) + (cySvg / meta.h) * svgRect.height;
+      const leftPx = (svgRect.left - wrapRect.left - wrap.clientLeft) + (cxSvg / currentMeta.w) * svgRect.width;
+      const topPx = (svgRect.top - wrapRect.top - wrap.clientTop) + (cySvg / currentMeta.h) * svgRect.height;
 
       crossV.style.left = `${leftPx}px`;
       crossH.style.top = `${topPx}px`;
       crossDot.style.left = `${leftPx}px`;
       crossDot.style.top = `${topPx}px`;
       priceTag.style.top = `${topPx}px`;
-      priceTag.textContent = formatNum(b.c, 2);
+      priceTag.textContent = formatNum(b.c, decimals);
 
-      const prevC = idx > 0 ? candles[idx - 1].c : b.o;
+      const globalIdx = (viewEnd - currentSlice.length) + idx;
+      const prevC = globalIdx > 0 ? allCandles[globalIdx - 1].c : b.o;
       const chg = b.c - prevC;
       const chgPct = prevC ? (chg / prevC) * 100 : 0;
       const cls = chg > 0 ? "is-up" : chg < 0 ? "is-down" : "";
@@ -3088,19 +3138,18 @@
       tooltip.innerHTML = `
         <div class="kline-tooltip-head">
           <span style="color:var(--accent)">${b.date}</span>
-          <span class="${cls}">${sign}${formatNum(chg, 2)} (${sign}${chgPct.toFixed(2)}%)</span>
+          <span class="${cls}">${sign}${formatNum(chg, decimals)} (${sign}${chgPct.toFixed(2)}%)</span>
         </div>
         <div class="kline-tooltip-grid">
-          <div class="kline-tooltip-row"><span>開</span><b>${formatNum(b.o, 2)}</b></div>
-          <div class="kline-tooltip-row"><span>收</span><b class="${cls}">${formatNum(b.c, 2)}</b></div>
-          <div class="kline-tooltip-row"><span>高</span><b class="is-up">${formatNum(b.h, 2)}</b></div>
-          <div class="kline-tooltip-row"><span>低</span><b class="is-down">${formatNum(b.l, 2)}</b></div>
-          <div class="kline-tooltip-row"><span>量</span><b>${Math.round(b.v || 0).toLocaleString("en-US")}張</b></div>
-          <div class="kline-tooltip-row"><span style="color:#facc15">MA5</span><b>${b.ma5 != null ? formatNum(b.ma5, 2) : "--"}</b></div>
+          <div class="kline-tooltip-row"><span>開</span><b>${formatNum(b.o, decimals)}</b></div>
+          <div class="kline-tooltip-row"><span>收</span><b class="${cls}">${formatNum(b.c, decimals)}</b></div>
+          <div class="kline-tooltip-row"><span>高</span><b class="is-up">${formatNum(b.h, decimals)}</b></div>
+          <div class="kline-tooltip-row"><span>低</span><b class="is-down">${formatNum(b.l, decimals)}</b></div>
+          <div class="kline-tooltip-row"><span>量</span><b>${b.v ? Math.round(b.v).toLocaleString("en-US") : "--"}</b></div>
+          <div class="kline-tooltip-row"><span style="color:#facc15">MA5</span><b>${b.ma5 != null ? formatNum(b.ma5, decimals) : "--"}</b></div>
         </div>
       `;
 
-      // 自動避開游標側，不超出 K 線框
       if (leftPx > wrapRect.width * 0.55) {
         tooltip.style.left = "10px";
         tooltip.style.right = "auto";
@@ -3116,41 +3165,142 @@
       tooltip.classList.remove("hidden");
 
       if (readoutEl) {
-        readoutEl.innerHTML = formatKlineReadoutHtml(candles, idx);
+        readoutEl.innerHTML = formatKlineReadoutHtml(currentSlice, idx, decimals);
       }
     };
 
-    const hideCrosshair = () => {
-      crossV.classList.add("hidden");
-      crossH.classList.add("hidden");
-      crossDot.classList.add("hidden");
-      priceTag.classList.add("hidden");
-      tooltip.classList.add("hidden");
-      if (readoutEl) {
-        readoutEl.innerHTML = formatKlineReadoutHtml(candles, lastIdx);
+    // 滑鼠按住左右拖曳往前看歷史 K 線
+    wrap.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || total <= viewSize) return;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartEnd = viewEnd;
+      wrap.classList.add("is-panning");
+      hideCrosshair();
+      e.preventDefault();
+    });
+
+    const onWindowMouseMove = (e) => {
+      if (!isDragging) return;
+      const rect = wrap.getBoundingClientRect();
+      const pxPerBar = Math.max(4, (rect.width || 480) / viewSize);
+      const deltaBars = Math.round((e.clientX - dragStartX) / pxPerBar);
+      const nextEnd = Math.max(viewSize, Math.min(total, dragStartEnd - deltaBars));
+      if (nextEnd !== viewEnd) {
+        viewEnd = nextEnd;
+        renderSlice();
       }
     };
 
-    wrap.addEventListener("mousemove", (e) => updateAtClientX(e.clientX));
-    wrap.addEventListener("mouseleave", hideCrosshair);
-    wrap.addEventListener("touchmove", (e) => {
-      if (e.touches && e.touches[0]) updateAtClientX(e.touches[0].clientX);
+    const onWindowMouseUp = () => {
+      if (!isDragging) return;
+      isDragging = false;
+      wrap.classList.remove("is-panning");
+    };
+
+    window.addEventListener("mousemove", onWindowMouseMove);
+    window.addEventListener("mouseup", onWindowMouseUp);
+
+    wrap.addEventListener("mousemove", (e) => {
+      if (!isDragging) updateHoverAtClientX(e.clientX);
+    });
+    wrap.addEventListener("mouseleave", () => {
+      if (!isDragging) hideCrosshair();
+    });
+
+    // 滾輪支援左右平移或縮放 K 線根數
+    wrap.addEventListener("wheel", (e) => {
+      if (total <= 18) return;
+      e.preventDefault();
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const step = e.deltaX > 0 ? 3 : -3;
+        viewEnd = Math.max(viewSize, Math.min(total, viewEnd + step));
+      } else {
+        const step = e.deltaY > 0 ? 5 : -5;
+        viewSize = Math.max(Math.min(18, total), Math.min(Math.min(95, total), viewSize + step));
+      }
+      renderSlice();
+      hideCrosshair();
+    }, { passive: false });
+
+    // 觸控拖曳往前滑動
+    wrap.addEventListener("touchstart", (e) => {
+      if (e.touches && e.touches[0] && total > viewSize) {
+        isDragging = true;
+        dragStartX = e.touches[0].clientX;
+        dragStartEnd = viewEnd;
+        hideCrosshair();
+      }
     }, { passive: true });
-    wrap.addEventListener("touchend", hideCrosshair);
+    wrap.addEventListener("touchmove", (e) => {
+      if (!e.touches || !e.touches[0]) return;
+      if (isDragging) {
+        const rect = wrap.getBoundingClientRect();
+        const pxPerBar = Math.max(4, (rect.width || 480) / viewSize);
+        const deltaBars = Math.round((e.touches[0].clientX - dragStartX) / pxPerBar);
+        const nextEnd = Math.max(viewSize, Math.min(total, dragStartEnd - deltaBars));
+        if (nextEnd !== viewEnd) {
+          viewEnd = nextEnd;
+          renderSlice();
+        }
+      } else {
+        updateHoverAtClientX(e.touches[0].clientX);
+      }
+    }, { passive: true });
+    wrap.addEventListener("touchend", () => {
+      isDragging = false;
+    });
+
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        viewEnd = total;
+        renderSlice();
+      });
+    }
+
+    renderSlice();
   }
 
   function renderTechnicalPanel(data) {
+    const period = (data && data.period) || activeTechPeriod || "D";
+    const periodBarHtml = `
+      <div class="tech-period-group" role="tablist" aria-label="K線週期">
+        <button type="button" class="tech-period-btn ${period === "D" ? "active" : ""}" data-tech-period="D">日K</button>
+        <button type="button" class="tech-period-btn ${period === "W" ? "active" : ""}" data-tech-period="W">週K</button>
+        <button type="button" class="tech-period-btn ${period === "M" ? "active" : ""}" data-tech-period="M">月K</button>
+      </div>
+    `;
+
+    const bindPeriodBtns = () => {
+      obPanelTech.querySelectorAll("[data-tech-period]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextP = btn.dataset.techPeriod;
+          if (!nextP || nextP === activeTechPeriod) return;
+          activeTechPeriod = nextP;
+          if (activeOrderbookSymbol) {
+            loadTechnicalForSymbol(activeOrderbookSymbol, nextP);
+          }
+        });
+      });
+    };
+
     if (!data || !data.ok) {
-      obPanelTech.innerHTML = `<div class="ob-loading">${(data && data.error) || "無法取得技術分析資料"}</div>`;
+      obPanelTech.innerHTML = `
+        <div class="tech-legend" style="margin-bottom:10px">${periodBarHtml}</div>
+        <div class="ob-loading">${(data && data.error) || "無法取得技術分析資料"}</div>
+      `;
+      bindPeriodBtns();
       return;
     }
 
+    const decimals = data.decimals || 2;
     const sum = data.summary || { label: "整理", tone: "flat" };
     const toneCls = sum.tone === "up" ? "is-up" : sum.tone === "down" ? "is-down" : "";
     const ma = data.ma || {};
     const kd = data.kd || {};
     const rsi = data.rsi || {};
     const macd = data.macd || {};
+    const unitLbl = period === "W" ? "週" : period === "M" ? "月" : "日";
 
     const renderMaCard = (label, obj) => {
       if (!obj || obj.value === null || obj.value === undefined) {
@@ -3161,36 +3311,37 @@
       return `
         <div class="chips-kpi">
           <span class="chips-kpi-lbl">${label}</span>
-          <span class="chips-kpi-val mono">${formatNum(obj.value, 2)}</span>
+          <span class="chips-kpi-val mono">${formatNum(obj.value, decimals)}</span>
           <span class="chips-kpi-sub mono ${cls}">${obj.above ? "站上" : "跌破"} ${sign}${obj.bias}%</span>
         </div>
       `;
     };
 
     const candles = data.candles || [];
-    const { svg: klineSvg, meta: klineMeta } = buildDailyKlineSVG(candles);
     const kdTone = kd.k > kd.d ? "is-up" : "is-down";
     const macdTone = macd.osc > 0 ? "is-up" : "is-down";
-    const initReadout = candles.length > 0 ? formatKlineReadoutHtml(candles, candles.length - 1) : "";
+    const initReadout = candles.length > 0 ? formatKlineReadoutHtml(candles, candles.length - 1, decimals) : "";
 
     obPanelTech.innerHTML = `
       <div class="fund-summary-bar">
-        <span>技術面總評：<strong class="${toneCls}">${sum.label}</strong></span>
+        <span>技術面總評（${data.periodLabel || "日K"}）：<strong class="${toneCls}">${sum.label}</strong></span>
         <span class="mono" style="color:var(--text-secondary)">資料日：${data.date}</span>
       </div>
       <div class="tech-legend">
-        <span><i class="tech-dot" style="background:#facc15"></i>MA5 週線</span>
-        <span><i class="tech-dot" style="background:#38bdf8"></i>MA20 月線</span>
-        <span style="margin-left:auto;color:var(--text-muted)">移動滑鼠查閱當日 K 線價格</span>
+        ${periodBarHtml}
+        <span><i class="tech-dot" style="background:#facc15"></i>MA5</span>
+        <span><i class="tech-dot" style="background:#38bdf8"></i>MA20</span>
+        <span class="mono" id="techKlineRange" style="margin-left:auto;color:var(--text-muted)">按住拖曳往前看歷史</span>
+        <button type="button" class="tech-reset-btn hidden" id="techKlineResetBtn">回到最新 ⇥</button>
       </div>
       <div class="tech-kline-readout mono" id="techKlineReadout">${initReadout}</div>
-      <div class="tech-kline-wrap" id="techKlineWrap">${klineSvg}</div>
+      <div class="tech-kline-wrap" id="techKlineWrap" title="按住左右拖曳可往前檢視歷史 K 線，滾輪可縮放根數"></div>
 
       <div class="chips-kpi-grid">
-        ${renderMaCard("MA5 週線", ma.ma5)}
-        ${renderMaCard("MA10 雙週", ma.ma10)}
-        ${renderMaCard("MA20 月線", ma.ma20)}
-        ${renderMaCard("MA60 季線", ma.ma60)}
+        ${renderMaCard(`MA5 (5${unitLbl})`, ma.ma5)}
+        ${renderMaCard(`MA10 (10${unitLbl})`, ma.ma10)}
+        ${renderMaCard(`MA20 (20${unitLbl})`, ma.ma20)}
+        ${renderMaCard(`MA60 (60${unitLbl})`, ma.ma60)}
       </div>
 
       <div class="tech-ind-grid">
@@ -3201,7 +3352,7 @@
         </div>
         <div class="tech-ind-card">
           <div class="tech-ind-title"><span>RSI 相對強弱</span><strong>${rsi.rsi6 >= 70 ? "偏熱" : rsi.rsi6 <= 30 ? "偏冷" : "中性"}</strong></div>
-          <div class="tech-ind-val mono">6日 ${formatNum(rsi.rsi6, 1)} / 12日 ${formatNum(rsi.rsi12, 1)}</div>
+          <div class="tech-ind-val mono">6${unitLbl} ${formatNum(rsi.rsi6, 1)} / 12${unitLbl} ${formatNum(rsi.rsi12, 1)}</div>
           <div class="tech-ind-sub">短中期買賣力道指標</div>
         </div>
         <div class="tech-ind-card">
@@ -3212,35 +3363,43 @@
       </div>
     `;
 
-    bindKlineHover(
+    bindPeriodBtns();
+    setupInteractiveKline(
       obPanelTech.querySelector("#techKlineWrap"),
       obPanelTech.querySelector("#techKlineReadout"),
+      obPanelTech.querySelector("#techKlineRange"),
+      obPanelTech.querySelector("#techKlineResetBtn"),
       candles,
-      klineMeta
+      decimals
     );
   }
 
-  async function loadTechnicalForSymbol(symbol) {
+  async function loadTechnicalForSymbol(symbol, period = activeTechPeriod) {
     if (!symbol) return;
-    if (technicalCache[symbol]) {
-      renderTechnicalPanel(technicalCache[symbol]);
+    const p = period || "D";
+    const key = `${symbol}:${p}`;
+    if (technicalCache[key]) {
+      renderTechnicalPanel(technicalCache[key]);
       return;
     }
-    if (inFlightTechSymbol === symbol) return;
-    inFlightTechSymbol = symbol;
-    obPanelTech.innerHTML = `<div class="ob-loading">計算日 K 線與技術指標（MA / KD / RSI / MACD）中...</div>`;
+    if (inFlightTechKey === key) return;
+    inFlightTechKey = key;
+    const pLbl = p === "W" ? "週" : p === "M" ? "月" : "日";
+    obPanelTech.innerHTML = `<div class="ob-loading">計算${pLbl} K 線與技術指標（MA / KD / RSI / MACD）中...</div>`;
     try {
-      const resp = await fetch(`/api/technical?symbol=${encodeURIComponent(symbol)}&_t=${Date.now()}`, { cache: "no-store" });
+      const resp = await fetch(`/api/technical?symbol=${encodeURIComponent(symbol)}&period=${p}&_t=${Date.now()}`, { cache: "no-store" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      if (data.ok) technicalCache[symbol] = data;
-      if (activeOrderbookSymbol === symbol) renderTechnicalPanel(data);
+      if (data.ok) technicalCache[key] = data;
+      if (activeOrderbookSymbol === symbol && activeTechPeriod === p) {
+        renderTechnicalPanel(data);
+      }
     } catch (err) {
-      if (activeOrderbookSymbol === symbol) {
+      if (activeOrderbookSymbol === symbol && activeTechPeriod === p) {
         obPanelTech.innerHTML = `<div class="ob-loading">技術分析載入失敗：${err.message}</div>`;
       }
     } finally {
-      if (inFlightTechSymbol === symbol) inFlightTechSymbol = null;
+      if (inFlightTechKey === key) inFlightTechKey = null;
     }
   }
 
@@ -3264,13 +3423,78 @@
     }
   }
 
+  function setModalModeUI(isIndicator) {
+    isIndicatorModal = isIndicator;
+    obTabs.querySelectorAll(".ob-tab").forEach((btn) => {
+      const isTech = btn.dataset.obTab === "tech";
+      btn.classList.toggle("hidden", isIndicator && !isTech);
+    });
+    const limitsRow = obLimitUp && obLimitUp.parentElement;
+    if (limitsRow) limitsRow.classList.toggle("hidden", isIndicator);
+    const liveBadge = orderbookModal.querySelector(".ob-live-badge");
+    if (liveBadge) liveBadge.classList.toggle("hidden", isIndicator);
+    const tradeStack = orderbookModal.querySelector(".ob-trade-time-stack");
+    if (tradeStack) tradeStack.classList.toggle("hidden", isIndicator);
+    const volStat = obVol && obVol.parentElement;
+    if (volStat) volStat.classList.toggle("hidden", isIndicator);
+    const singleStat = obSingleVol && obSingleVol.parentElement;
+    if (singleStat) singleStat.classList.toggle("hidden", isIndicator);
+  }
+
+  function openIndicatorTechnicalModal(symbol) {
+    if (!symbol) return;
+    if (orderbookTimer) {
+      clearInterval(orderbookTimer);
+      orderbookTimer = null;
+    }
+    activeOrderbookSymbol = symbol;
+    activeTechPeriod = "D";
+    lastOrderbookData = null;
+    setModalModeUI(true);
+
+    const q = quotesMap[symbol] || {};
+    const dec = getDecimals(symbol);
+    obCode.textContent = symbol;
+    obTitle.textContent = q.name || symbol;
+    obMarket.textContent = q.market || "國際指標";
+    obMarket.className = "asset-tag tag-fx";
+
+    const trend = (q.change || 0) > 0 ? 1 : (q.change || 0) < 0 ? -1 : 0;
+    const sign = (q.change || 0) > 0 ? "+" : "";
+    const arrow = (q.change || 0) > 0 ? "▲" : (q.change || 0) < 0 ? "▼" : "—";
+    obPrice.textContent = q.price !== undefined ? formatNum(q.price, dec) : "--.--";
+    obPrice.classList.remove("is-up", "is-down", "price-limit-pill-up", "price-limit-pill-down");
+    if (trend > 0) obPrice.classList.add("is-up");
+    else if (trend < 0) obPrice.classList.add("is-down");
+
+    obChange.textContent =
+      q.change !== undefined
+        ? `${arrow} ${sign}${formatNum(q.change, dec)} (${sign}${formatNum(q.changePercent, 2)}%)`
+        : "--";
+    obChange.classList.remove("is-up", "is-down");
+    if (trend > 0) obChange.classList.add("is-up");
+    else if (trend < 0) obChange.classList.add("is-down");
+
+    obOpen.textContent = q.open !== undefined ? formatNum(q.open, dec) : "--";
+    obHigh.textContent = q.high !== undefined ? formatNum(q.high, dec) : "--";
+    obLow.textContent = q.low !== undefined ? formatNum(q.low, dec) : "--";
+    obHigh.classList.remove("hl-limit-up");
+    obLow.classList.remove("hl-limit-down");
+    obPrev.textContent = q.previousClose !== undefined ? formatNum(q.previousClose, dec) : "--";
+
+    orderbookModal.classList.remove("hidden");
+    setModalTab("tech");
+  }
+
   function openOrderbookModal(symbol) {
     activeOrderbookSymbol = symbol;
+    activeTechPeriod = "D";
     lastOrderbookData = null;
     prevObBidVolByPrice = {};
     prevObAskVolByPrice = {};
     lastObBidDeltaByPrice = {};
     lastObAskDeltaByPrice = {};
+    setModalModeUI(false);
     setModalTab("orderbook");
 
     const info = catalog.find((c) => c.symbol === symbol);
@@ -3281,14 +3505,14 @@
     orderbookModal.classList.remove("hidden");
 
     // 預先背景載入技術分析、籌碼明細、近 8 季 EPS 與月營收，切換頁籤時秒開
-    loadTechnicalForSymbol(symbol);
+    loadTechnicalForSymbol(symbol, "D");
     loadStockChipsForSymbol(symbol);
     loadFundamentalsForSymbol(symbol);
 
     if (orderbookTimer) clearInterval(orderbookTimer);
     fetchOrderbookNow();
     orderbookTimer = setInterval(() => {
-      if (isAutoRefresh && activeOrderbookSymbol) {
+      if (isAutoRefresh && activeOrderbookSymbol && !isIndicatorModal) {
         fetchOrderbookNow();
       }
     }, 1000);
@@ -3443,6 +3667,19 @@
         }
       });
     }
+
+    // 所有國際指標、大盤指數、亞洲與美股卡片：點擊即可開啟 日/週/月 K 線技術分析視窗
+    document.querySelectorAll(".macro-card[data-symbol], .mini-index-card[data-symbol]").forEach((cardEl) => {
+      const sym = cardEl.dataset.symbol;
+      if (!sym) return;
+      if (!cardEl.getAttribute("title")) {
+        cardEl.setAttribute("title", "點擊查看技術分析（日K / 週K / 月K）");
+      }
+      cardEl.addEventListener("click", (e) => {
+        if (e.target.closest("button, a, input, select")) return;
+        openIndicatorTechnicalModal(sym);
+      });
+    });
 
     // 五檔彈窗頁籤與關閉事件
     obTabs.querySelectorAll(".ob-tab").forEach((btn) => {

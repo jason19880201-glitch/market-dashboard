@@ -1905,12 +1905,27 @@ def fetch_intraday_series(raw_symbol: str):
                 url = f"https://ts-api.cnbc.com/harmony/app/charts/1D.json?symbol={csym}"
                 data = _http_get_json(url, timeout=4.5)
                 bars = data.get("barData", {}).get("priceBars") or []
+                if bars:
+                    # 亞洲股市必須以「台灣時間 (UTC+8) 日期」切分最新單一交易日，避免 CNBC 美東時間換日把前日午後與今日早盤混在一起
+                    bars_with_tw_date = []
+                    for b in bars:
+                        ms = _safe_float(b.get("tradeTimeinMills"))
+                        if not ms:
+                            continue
+                        tm8 = time.gmtime(ms / 1000.0 + 8 * 3600)
+                        d8 = f"{tm8.tm_year:04d}-{tm8.tm_mon:02d}-{tm8.tm_mday:02d}"
+                        bars_with_tw_date.append((d8, b))
+                    if bars_with_tw_date:
+                        latest_d8 = max(x[0] for x in bars_with_tw_date)
+                        bars = [b for d8, b in bars_with_tw_date if d8 == latest_d8]
                 for b in bars:
                     v = _safe_float(b.get("close"))
                     if v is not None:
                         ms = _safe_float(b.get("tradeTimeinMills"))
                         t_lbl = _fmt_tw_hhmm(ms / 1000.0) if ms else ""
                         points.append({"t": t_lbl, "v": round(v, 2)})
+                if len(points) == 1:
+                    points.append(points[0])
         elif sym in ("NQ=F", "GC=F", "BZ=F", "TWD=X", "^DJI", "^IXIC", "^SOX"):
             cnbc_map = {
                 "NQ=F": "@ND.1",
@@ -1926,7 +1941,7 @@ def fetch_intraday_series(raw_symbol: str):
             data = _http_get_json(url, timeout=4.5)
             bars = data.get("barData", {}).get("priceBars") or []
             decimals = 4 if sym == "TWD=X" else 2
-            # 美股三大指數（道瓊 / 納斯達克 / 費城半導體）：嚴格只取「最新單一交易日 09:30-16:00 美東盤中」走勢，排除前日與盤前盤後
+            # 1. 美股三大指數（道瓊 / 納斯達克 / 費城半導體）：嚴格只取「最新單一交易日 09:30-16:00 美東盤中」走勢，排除前日與盤前盤後
             if sym in US_SYMBOLS_SET and bars:
                 us_dates = sorted({str(b.get("tradeTime", ""))[:8] for b in bars if len(str(b.get("tradeTime", ""))) >= 12})
                 if us_dates:
@@ -1938,6 +1953,30 @@ def fetch_intraday_series(raw_symbol: str):
                     ]
                     if reg_bars:
                         bars = reg_bars
+            # 2. 國際期貨（小納指 NQ=F、黃金 GC=F、布蘭特原油 BZ=F）：偵測收盤後重新開盤的 30 分鐘以上休盤斷點，自動刪除前一日全部內容
+            elif sym in ("NQ=F", "GC=F", "BZ=F") and len(bars) >= 2:
+                last_break_idx = 0
+                for i in range(1, len(bars)):
+                    t_prev = _safe_float(bars[i - 1].get("tradeTimeinMills"), 0.0)
+                    t_curr = _safe_float(bars[i].get("tradeTimeinMills"), 0.0)
+                    if t_curr - t_prev >= 30 * 60 * 1000:
+                        last_break_idx = i
+                if last_break_idx > 0:
+                    bars = bars[last_break_idx:]
+            # 3. 美金匯率（TWD=X）：以最新紐約 17:00 換日線或 30 分鐘以上休盤斷點切分，僅保留最新交易日走勢
+            elif sym == "TWD=X" and len(bars) >= 2:
+                cut_idx = 0
+                for i in range(1, len(bars)):
+                    t_prev = _safe_float(bars[i - 1].get("tradeTimeinMills"), 0.0)
+                    t_curr = _safe_float(bars[i].get("tradeTimeinMills"), 0.0)
+                    tt_prev = str(bars[i - 1].get("tradeTime", ""))
+                    tt_curr = str(bars[i].get("tradeTime", ""))
+                    if t_curr - t_prev >= 30 * 60 * 1000:
+                        cut_idx = i
+                    elif len(tt_prev) >= 12 and len(tt_curr) >= 12 and tt_prev[8:12] < "1700" <= tt_curr[8:12]:
+                        cut_idx = i
+                if cut_idx > 0:
+                    bars = bars[cut_idx:]
             for b in bars:
                 v = _safe_float(b.get("close"))
                 if v is not None:
@@ -1974,15 +2013,26 @@ def fetch_intraday_series(raw_symbol: str):
             if isinstance(closes, list) and closes and len(closes) == len(times):
                 pairs = [(int(t), float(c)) for t, c in zip(reversed(times), reversed(closes)) if c is not None and t is not None]
                 if pairs:
-                    latest_tm = time.gmtime(pairs[-1][0] + 8 * 3600)
-                    latest_ymd = (latest_tm.tm_year, latest_tm.tm_mon, latest_tm.tm_mday)
-                    filtered = []
-                    for t_sec, c_val in pairs:
-                        tm = time.gmtime(t_sec + 8 * 3600)
-                        if (tm.tm_year, tm.tm_mon, tm.tm_mday) == latest_ymd:
-                            hhmm = tm.tm_hour * 100 + tm.tm_min
-                            if sym == "TXF=F" or hhmm >= open_hhmm:
-                                filtered.append({"t": f"{tm.tm_hour:02d}:{tm.tm_min:02d}", "v": round(c_val, 2)})
+                    if sym == "TXF=F":
+                        # 台指期日盤 (08:45-13:45) / 夜盤 (15:00-05:00) 以 30 分鐘以上休盤斷點自動切開，開新盤就清空上一盤
+                        last_break_idx = 0
+                        for i in range(1, len(pairs)):
+                            if pairs[i][0] - pairs[i - 1][0] >= 1800:
+                                last_break_idx = i
+                        filtered = [
+                            {"t": _fmt_tw_hhmm(t_sec), "v": round(c_val, 2)}
+                            for t_sec, c_val in pairs[last_break_idx:]
+                        ]
+                    else:
+                        latest_tm = time.gmtime(pairs[-1][0] + 8 * 3600)
+                        latest_ymd = (latest_tm.tm_year, latest_tm.tm_mon, latest_tm.tm_mday)
+                        filtered = []
+                        for t_sec, c_val in pairs:
+                            tm = time.gmtime(t_sec + 8 * 3600)
+                            if (tm.tm_year, tm.tm_mon, tm.tm_mday) == latest_ymd:
+                                hhmm = tm.tm_hour * 100 + tm.tm_min
+                                if hhmm >= open_hhmm:
+                                    filtered.append({"t": f"{tm.tm_hour:02d}:{tm.tm_min:02d}", "v": round(c_val, 2)})
                     if len(filtered) >= 2:
                         points = filtered
                     elif len(filtered) == 1:
@@ -2572,54 +2622,169 @@ def _load_sbl_all_map():
     return latest_date, sbl_map
 
 
-def fetch_technical_analysis(raw_symbol: str):
-    """計算個股日 K 線、均線 (MA5/10/20/60)、KD(9,3,3)、RSI(6,12)、MACD(12,26,9) 與綜合多空評等，快取 5 分鐘"""
+def fetch_technical_analysis(raw_symbol: str, period: str = "D"):
+    """計算個股與所有國際/大盤指標之 日K / 週K / 月K 線、均線 (MA5/10/20/60)、KD(9,3,3)、RSI(6,12)、MACD(12,26,9) 與綜合多空評等，快取 5 分鐘"""
     sym = raw_symbol.strip().upper()
     if not sym:
         return {"ok": False, "error": "Invalid symbol"}
 
+    p = str(period or "D").strip().upper()
+    if p not in ("D", "W", "M"):
+        p = "D"
+
     code = sym.replace(".TWO", "").replace(".TW", "")
+    cache_key = f"{sym}:{p}"
     now = time.time()
     with _CACHE_LOCK:
-        cached = _TECHNICAL_CACHE.get(code)
+        cached = _TECHNICAL_CACHE.get(cache_key)
         if cached and (now - cached["fetched_at"]) < 300:
             return cached["data"]
 
+    cnbc_tech_map = {
+        "NQ=F": "@ND.1",
+        "GC=F": "@GC.1",
+        "BZ=F": "@LCO.1",
+        "TWD=X": "TWD=",
+        "^DJI": ".DJI",
+        "^IXIC": ".IXIC",
+        "^SOX": ".SOX",
+        "^HSI": ".HSI",
+        "000001.SS": ".SSEC",
+        "^KS11": ".KS11",
+        "^N225": ".N225",
+        "^VNINDEX": ".VNI",
+    }
+
+    decimals = 3 if sym == "TWD=X" else 2
+    period_label = {"D": "日K", "W": "週K", "M": "月K"}[p]
+    source_label = f"技術分析({period_label})"
+
     try:
-        csym = f"TWS:{code}:STOCK"
-        ts_now = int(now)
-        ts_start = ts_now - 86400 * 240
-        url = (
-            f"https://ws.api.cnyes.com/ws/api/v1/charting/history"
-            f"?symbol={urllib.parse.quote(csym, safe=':')}&resolution=D&from={ts_now}&to={ts_start}"
-        )
-        d = _http_get_json(url, timeout=6.0)
-        data = d.get("data") or {}
-        ts_arr = data.get("t") or []
-        o_arr = data.get("o") or []
-        h_arr = data.get("h") or []
-        l_arr = data.get("l") or []
-        c_arr = data.get("c") or []
-        v_arr = data.get("v") or []
-
-        n = min(len(ts_arr), len(o_arr), len(h_arr), len(l_arr), len(c_arr), len(v_arr))
-        if n < 10:
-            return {"ok": False, "error": "歷史 K 線資料不足"}
-
-        # 鉅亨回傳由新到舊，反轉為時間正序
         bars = []
-        for i in range(n - 1, -1, -1):
-            if c_arr[i] is None:
-                continue
-            tm = time.gmtime(int(ts_arr[i]) + 8 * 3600)
-            bars.append({
-                "date": f"{tm.tm_year:04d}-{tm.tm_mon:02d}-{tm.tm_mday:02d}",
-                "o": float(o_arr[i] if o_arr[i] is not None else c_arr[i]),
-                "h": float(h_arr[i] if h_arr[i] is not None else c_arr[i]),
-                "l": float(l_arr[i] if l_arr[i] is not None else c_arr[i]),
-                "c": float(c_arr[i]),
-                "v": float(v_arr[i] if v_arr[i] is not None else 0.0),
-            })
+
+        # 1. 比特幣 BTC-USD：Binance 官方 K 線 (1d / 1w / 1M)
+        if sym == "BTC-USD":
+            iv = {"D": "1d", "W": "1w", "M": "1M"}[p]
+            url = f"https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={iv}&limit=120"
+            raw_k = _http_get_json(url, timeout=6.0)
+            for k in (raw_k or []):
+                if not isinstance(k, list) or len(k) < 6:
+                    continue
+                tm = time.gmtime(int(k[0]) / 1000.0 + 8 * 3600)
+                o_v, h_v, l_v, c_v = float(k[1]), float(k[2]), float(k[3]), float(k[4])
+                bars.append({
+                    "date": f"{tm.tm_year:04d}-{tm.tm_mon:02d}-{tm.tm_mday:02d}",
+                    "o": o_v,
+                    "h": max(o_v, h_v, l_v, c_v),
+                    "l": min(o_v, h_v, l_v, c_v),
+                    "c": c_v,
+                    "v": float(k[5]),
+                })
+            source_label = f"Binance {period_label}"
+
+        # 2. 國際期貨 / 匯率 / 美股 / 亞洲五大股市：CNBC 歷史 K 線 (1Y=日K, 5Y=週K, 5Y彙整=月K)
+        elif sym in cnbc_tech_map:
+            rng = "1Y" if p == "D" else "5Y"
+            csym = urllib.parse.quote(cnbc_tech_map[sym], safe="")
+            url = f"https://ts-api.cnbc.com/harmony/app/charts/{rng}.json?symbol={csym}"
+            d = _http_get_json(url, timeout=7.0)
+            raw_bars = (d.get("barData") or {}).get("priceBars") or []
+            parsed = []
+            for rb in raw_bars:
+                c_v = _safe_float(rb.get("close"))
+                if c_v is None:
+                    continue
+                o_v = _safe_float(rb.get("open"), c_v)
+                h_v = _safe_float(rb.get("high"), c_v)
+                l_v = _safe_float(rb.get("low"), c_v)
+                v_v = _safe_float(rb.get("volume"), 0.0) or 0.0
+                tt = str(rb.get("tradeTime") or "")
+                if len(tt) >= 8:
+                    dt_str = f"{tt[:4]}-{tt[4:6]}-{tt[6:8]}"
+                else:
+                    ms = _safe_float(rb.get("tradeTimeinMills"), 0.0)
+                    tm = time.gmtime(ms / 1000.0 + 8 * 3600)
+                    dt_str = f"{tm.tm_year:04d}-{tm.tm_mon:02d}-{tm.tm_mday:02d}"
+                parsed.append({
+                    "date": dt_str,
+                    "o": o_v,
+                    "h": max(o_v, h_v, l_v, c_v),
+                    "l": min(o_v, h_v, l_v, c_v),
+                    "c": c_v,
+                    "v": v_v,
+                })
+            if p == "M":
+                by_ym = {}
+                for b in parsed:
+                    ym = b["date"][:7]
+                    if ym not in by_ym:
+                        by_ym[ym] = {
+                            "date": ym + "-01",
+                            "o": b["o"],
+                            "h": b["h"],
+                            "l": b["l"],
+                            "c": b["c"],
+                            "v": b["v"],
+                        }
+                    else:
+                        cur = by_ym[ym]
+                        cur["h"] = max(cur["h"], b["h"])
+                        cur["l"] = min(cur["l"], b["l"])
+                        cur["c"] = b["c"]
+                        cur["v"] += b["v"]
+                bars = [by_ym[k] for k in sorted(by_ym.keys())]
+            else:
+                bars = parsed
+            source_label = f"CNBC {period_label}"
+
+        # 3. 台股個股、加權指數 (^TWII)、上櫃指數 (^TWOII)、台指期 (TXF=F)：鉅亨網原生 D / W / M
+        else:
+            if sym == "^TWII":
+                csym = "TWS:TSE01:INDEX"
+            elif sym == "^TWOII":
+                csym = "TWS:OTC01:INDEX"
+            elif sym == "TXF=F":
+                csym = "TWF:TXF:FUTURES"
+            else:
+                csym = f"TWS:{code}:STOCK"
+
+            ts_now = int(now)
+            lookback_days = {"D": 420, "W": 1800, "M": 5500}[p]
+            ts_start = ts_now - 86400 * lookback_days
+            url = (
+                f"https://ws.api.cnyes.com/ws/api/v1/charting/history"
+                f"?symbol={urllib.parse.quote(csym, safe=':')}&resolution={p}&from={ts_now}&to={ts_start}"
+            )
+            d = _http_get_json(url, timeout=6.0)
+            data = d.get("data") or {}
+            ts_arr = data.get("t") or []
+            o_arr = data.get("o") or []
+            h_arr = data.get("h") or []
+            l_arr = data.get("l") or []
+            c_arr = data.get("c") or []
+            v_arr = data.get("v") or []
+
+            n = min(len(ts_arr), len(o_arr), len(h_arr), len(l_arr), len(c_arr), len(v_arr))
+            for i in range(n - 1, -1, -1):
+                if c_arr[i] is None:
+                    continue
+                tm = time.gmtime(int(ts_arr[i]) + 8 * 3600)
+                o_v = float(o_arr[i] if o_arr[i] is not None else c_arr[i])
+                h_v = float(h_arr[i] if h_arr[i] is not None else c_arr[i])
+                l_v = float(l_arr[i] if l_arr[i] is not None else c_arr[i])
+                c_v = float(c_arr[i])
+                bars.append({
+                    "date": f"{tm.tm_year:04d}-{tm.tm_mon:02d}-{tm.tm_mday:02d}",
+                    "o": o_v,
+                    "h": max(o_v, h_v, l_v, c_v),
+                    "l": min(o_v, h_v, l_v, c_v),
+                    "c": c_v,
+                    "v": float(v_arr[i] if v_arr[i] is not None else 0.0),
+                })
+            source_label = f"鉅亨 {period_label}"
+
+        if len(bars) < 5:
+            return {"ok": False, "error": f"歷史 {period_label} 線資料不足"}
 
         closes = [b["c"] for b in bars]
         highs = [b["h"] for b in bars]
@@ -2747,37 +2912,47 @@ def fetch_technical_analysis(raw_symbol: str):
             )
         )
 
-        # 取近 45 日 K 線與 MA5 / MA20 給前端繪圖
+        # 最多回傳近 260 根 K 線與 MA5 / MA20，供前端拖曳往前檢視歷史走勢
         chart_bars = []
-        start_idx = max(0, total_len - 45)
+        start_idx = max(0, total_len - 260)
         for i in range(start_idx, total_len):
             b = bars[i]
+            if p == "M":
+                dt_lbl = b["date"][:7]
+            elif p == "W":
+                dt_lbl = b["date"][2:]
+            else:
+                dt_lbl = b["date"][5:]
             chart_bars.append({
-                "date": b["date"][5:],
-                "o": b["o"],
-                "h": b["h"],
-                "l": b["l"],
-                "c": b["c"],
+                "date": dt_lbl,
+                "o": round(b["o"], decimals),
+                "h": round(b["h"], decimals),
+                "l": round(b["l"], decimals),
+                "c": round(b["c"], decimals),
                 "v": int(round(b["v"])),
-                "ma5": ma5_s[i],
-                "ma20": ma20_s[i],
+                "ma5": round(ma5_s[i], decimals) if ma5_s[i] is not None else None,
+                "ma20": round(ma20_s[i], decimals) if ma20_s[i] is not None else None,
             })
 
         res = {
             "ok": True,
+            "symbol": sym,
             "code": code,
-            "date": bars[-1]["date"],
-            "close": last_c,
+            "period": p,
+            "periodLabel": period_label,
+            "decimals": decimals,
+            "date": bars[-1]["date"][:7] if p == "M" else bars[-1]["date"],
+            "close": round(last_c, decimals),
             "summary": {"label": summary_label, "tone": summary_tone, "score": score},
             "ma": ma_info,
             "kd": {"k": round(k_val, 2), "d": round(d_val, 2), "signal": kd_signal},
             "rsi": {"rsi6": rsi6, "rsi12": rsi12},
             "macd": {"dif": dif_val, "dea": dea_val, "osc": osc_val},
             "candles": chart_bars,
-            "source": "鉅亨日K計算",
+            "source": source_label,
         }
         with _CACHE_LOCK:
-            _TECHNICAL_CACHE[code] = {"fetched_at": time.time(), "data": res}
+            _TECHNICAL_CACHE[cache_key] = {"fetched_at": time.time(), "data": res}
         return res
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -3585,7 +3760,8 @@ class MarketRequestHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/technical":
             params = urllib.parse.parse_qs(parsed.query)
             sym = params.get("symbol", [""])[0]
-            self._send_json(fetch_technical_analysis(sym))
+            period = params.get("period", ["D"])[0]
+            self._send_json(fetch_technical_analysis(sym, period))
             return
 
         if parsed.path == "/api/stock-chips":
