@@ -662,7 +662,7 @@
   function renderGroupTabs() {
     groupTabsBar.innerHTML = "";
     groups.forEach((group, idx) => {
-      const isActive = !isVolumeRankMode && !isInstMode && idx === activeGroupIndex;
+      const isActive = !isVolumeRankMode && !isInstMode && !isMomentumMode && idx === activeGroupIndex;
       const tab = document.createElement("div");
       tab.className = "group-tab" + (isActive ? " active" : "");
       tab.setAttribute("role", "tab");
@@ -1432,8 +1432,8 @@
         <td class="mono" style="color:var(--accent);font-weight:700">${item.code}</td>
         <td style="font-weight:700">${item.name}${lampHtml}</td>
         <td><span class="asset-tag ${tagClass}">${sector}</span></td>
-        <td class="num mono ${trendCls}" style="font-weight:700">${hasPrice ? formatNum(item.price, 2) : "--"}</td>
-        <td class="num mono ${trendCls}">${hasPrice ? `${sign}${formatNum(item.changePercent, 2)}%` : "--"}</td>
+        <td class="num mono ${trendCls}" data-mom-price style="font-weight:700">${hasPrice ? formatNum(item.price, 2) : "--"}</td>
+        <td class="num mono ${trendCls}" data-mom-chg>${hasPrice ? `${sign}${formatNum(item.changePercent, 2)}%` : "--"}</td>
         <td class="num mono is-up" style="font-weight:800">+${formatNum(item.avg3, 1)}</td>
         <td class="num mono" style="color:var(--text-secondary)">+${formatNum(item.avg20, 1)}</td>
         <td class="num mono"><span class="momentum-growth-pill">+${formatNum(item.growthPct, 0)}% (${formatNum(item.ratio, 2)}x)</span></td>
@@ -2167,9 +2167,62 @@
     }
   }
 
-  // 每 1 秒拉取目前群組的台股自選個股（最多 100 檔）
+  // 每 1 秒拉取目前群組的台股自選個股（最多 100 檔）；動能交易模式則即時更新動能清單報價
   async function fetchStockQuotes() {
     if (isVolumeRankMode || isInstMode || isFetchingStocks) return;
+
+    if (isMomentumMode) {
+      if (isMomentumCollapsed || !momentumData || !momentumData.ok || !Array.isArray(momentumData.items) || momentumData.items.length === 0) {
+        return;
+      }
+      const momSyms = momentumData.items.map((x) => x.symbol).filter(Boolean).slice(0, 80);
+      if (momSyms.length === 0) return;
+      isFetchingStocks = true;
+      try {
+        const url = `/api/quotes?symbols=${encodeURIComponent(momSyms.join(","))}&_t=${Date.now()}`;
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data.ok || !data.quotes) return;
+        mergeQuotes(data.quotes);
+        momentumData.items.forEach((it) => {
+          const q = data.quotes[it.symbol];
+          if (!q || !q.ok) return;
+          it.price = q.price;
+          it.change = q.change;
+          it.changePercent = q.changePercent;
+          it.isLimitUp = !!q.isLimitUp;
+          it.isLimitDown = !!q.isLimitDown;
+          const tr = stocksGrid.querySelector(`tr[data-symbol="${CSS.escape(it.symbol)}"]`);
+          if (!tr) return;
+          const trend = q.change > 0 ? 1 : q.change < 0 ? -1 : 0;
+          const sign = q.change > 0 ? "+" : "";
+          const pCell = tr.querySelector("[data-mom-price]");
+          const cCell = tr.querySelector("[data-mom-chg]");
+          if (pCell) {
+            pCell.textContent = formatNum(q.price, 2);
+            pCell.classList.remove("is-up", "is-down");
+            if (trend > 0) pCell.classList.add("is-up");
+            else if (trend < 0) pCell.classList.add("is-down");
+          }
+          if (cCell) {
+            cCell.textContent = `${sign}${formatNum(q.changePercent, 2)}%`;
+            cCell.classList.remove("is-up", "is-down");
+            if (trend > 0) cCell.classList.add("is-up");
+            else if (trend < 0) cCell.classList.add("is-down");
+          }
+          tr.classList.toggle("is-limit-up", !!q.isLimitUp);
+          tr.classList.toggle("is-limit-down", !!q.isLimitDown);
+        });
+        lastStockTime = formatTime();
+        updateSyncDisplay();
+      } catch (_) {
+      } finally {
+        isFetchingStocks = false;
+      }
+      return;
+    }
+
     const stockSymbols = getActiveSlots().map((s) => s.symbol).filter(Boolean);
     if (stockSymbols.length === 0) return;
 

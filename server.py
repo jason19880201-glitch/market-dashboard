@@ -3517,7 +3517,11 @@ def fetch_momentum_margin():
                 diffs.append(rec[0] if rec else 0)
             avg3 = sum(diffs[-3:]) / 3.0
             avg20 = sum(diffs) / float(n_days)
-            if avg3 < 30.0 or avg20 <= 0:
+            # 嚴格校正條件：
+            # 1. 近 3 日平均融資增加 >= 30 張，且最新單日為淨增加 (> 0)
+            # 2. 近 20 日平均融資增加 >= 10 張（避免分母趨近於 0 產生數千%異常暴衝假訊號）
+            # 3. 近 3 日平均大於近 20 日平均 50% 以上 (avg3 >= avg20 * 1.5)
+            if avg3 < 30.0 or avg20 < 10.0 or diffs[-1] <= 0:
                 continue
             if avg3 < avg20 * 1.5:
                 continue
