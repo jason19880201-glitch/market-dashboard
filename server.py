@@ -3667,6 +3667,80 @@ def fetch_momentum_margin():
         return res
 
 
+def fetch_us_markets(requested_us):
+    """美股三大指數極速 0 秒即時引擎（道瓊 ^DJI / 納斯達克 ^IXIC / 費城半導體 ^SOX）：
+    1. 優先 CNBC 美國原生即時行情（實測 0 秒延遲、0.35s 批次）
+    2. 備援新浪美股即時行情（gb_dji / gb_ixic / gb_sox）"""
+    if not requested_us:
+        return {}
+
+    out = fetch_cnbc_macros(requested_us)
+    missing = [s for s in requested_us if not out.get(s, {}).get("ok")]
+    if not missing:
+        return out
+
+    sina_us_map = {
+        "^DJI": ("gb_dji", "道瓊指數"),
+        "^IXIC": ("gb_ixic", "納斯達克"),
+        "^SOX": ("gb_sox", "費城半導體"),
+    }
+    req_keys = [sina_us_map[s][0] for s in missing if s in sina_us_map]
+    key_to_orig = {sina_us_map[s][0]: s for s in missing if s in sina_us_map}
+    if req_keys:
+        try:
+            url = f"https://hq.sinajs.cn/list={','.join(req_keys)}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": USER_AGENT, "Referer": "https://finance.sina.com.cn/"},
+            )
+            with urllib.request.urlopen(req, timeout=3.5, context=SSL_CTX) as resp:
+                raw_text = resp.read().decode("gbk", errors="ignore")
+            for line in raw_text.splitlines():
+                if "hq_str_" not in line or '="' not in line:
+                    continue
+                skey = line.split("hq_str_", 1)[1].split("=", 1)[0].strip()
+                orig_sym = key_to_orig.get(skey)
+                if not orig_sym:
+                    continue
+                payload = line.split('="', 1)[1].rsplit('"', 1)[0]
+                parts = payload.split(",")
+                if len(parts) < 8:
+                    continue
+                price = _safe_float(parts[1])
+                if price is None or price <= 0:
+                    continue
+                change_pct = _safe_float(parts[2], 0.0)
+                change = _safe_float(parts[4], 0.0)
+                prev_close = price - change
+                open_p = _safe_float(parts[5], prev_close)
+                high_p = _safe_float(parts[6], max(price, prev_close))
+                low_p = _safe_float(parts[7], min(price, prev_close))
+                sparkline = _update_sparkline(orig_sym, price, prev_close, open_p, low_p, high_p)
+                out[orig_sym] = {
+                    "symbol": orig_sym,
+                    "code": orig_sym,
+                    "name": sina_us_map[orig_sym][1],
+                    "market": "美股市場",
+                    "price": round(price, 2),
+                    "previousClose": round(prev_close, 2),
+                    "change": round(change, 2),
+                    "changePercent": round(change_pct, 2),
+                    "open": round(open_p, 2),
+                    "high": round(high_p, 2),
+                    "low": round(low_p, 2),
+                    "volume": None,
+                    "currency": "USD",
+                    "marketState": "REGULAR",
+                    "timestamp": int(time.time()),
+                    "sparkline": sparkline,
+                    "source": "Sina美股即時",
+                    "ok": True,
+                }
+        except Exception:
+            pass
+    return out
+
+
 def fetch_batch_quotes(symbols):
     now = time.time()
     result = {}
@@ -3705,7 +3779,7 @@ def fetch_batch_quotes(symbols):
             if to_fetch_asia:
                 futs.append(pool.submit(fetch_asia_markets, to_fetch_asia))
             if to_fetch_us:
-                futs.append(pool.submit(fetch_cnbc_macros, to_fetch_us))
+                futs.append(pool.submit(fetch_us_markets, to_fetch_us))
             if need_btc:
                 futs.append(pool.submit(fetch_binance_btc))
             if need_fx:

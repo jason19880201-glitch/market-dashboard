@@ -77,11 +77,13 @@
   let isAutoRefresh = true;
   let isSimMode = false;
   let isFetchingMacro = false;
+  let isFetchingUs = false;
   let isFetchingStocks = false;
   let lastMacroTime = "--:--:--";
   let lastStockTime = "--:--:--";
   let tickCount = 0;
   let macroPollTimer = null;
+  let usPollTimer = null;
   let stockPollTimer = null;
   let intradayPollTimer = null;
   let activeOrderbookSymbol = null;
@@ -2117,10 +2119,10 @@
     return list;
   }
 
-  // 每 5 秒拉取上方關鍵指標（若展開亞洲／美股市場則一併同步）
+  // 每 5 秒拉取上方關鍵指標（若展開亞洲市場則一併同步；美股市場獨立每 1 秒極速更新）
   async function fetchMacroQuotes() {
     if (isFetchingMacro) return;
-    const targetMacros = getActiveMacroSymbols();
+    const targetMacros = isAsiaOpen ? [...MACRO_SYMBOLS, ...ASIA_SYMBOLS] : MACRO_SYMBOLS;
 
     if (isSimMode) {
       const simQuotes = applySimulatedTicks(targetMacros);
@@ -2303,8 +2305,33 @@
     } catch (_) {}
   }
 
+  // 美股三大指數獨立每 1 秒極速更新（道瓊 / 納斯達克 / 費城半導體，CNBC 0 秒延遲）
+  async function fetchUsQuotes() {
+    if (!isUsOpen || isFetchingUs) return;
+    if (isSimMode) {
+      const simQuotes = applySimulatedTicks(US_SYMBOLS);
+      mergeQuotes(simQuotes);
+      US_SYMBOLS.forEach((sym) => updateMacroCard(sym, quotesMap[sym]));
+      return;
+    }
+    isFetchingUs = true;
+    try {
+      const url = `/api/quotes?symbols=${encodeURIComponent(US_SYMBOLS.join(","))}&_t=${Date.now()}`;
+      const resp = await fetch(url, { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data.ok || !data.quotes) return;
+      mergeQuotes(data.quotes);
+      US_SYMBOLS.forEach((sym) => updateMacroCard(sym, quotesMap[sym]));
+    } catch (_) {
+    } finally {
+      isFetchingUs = false;
+    }
+  }
+
   function fetchAllQuotes() {
     fetchMacroQuotes();
+    fetchUsQuotes();
     fetchStockQuotes();
   }
 
@@ -3715,7 +3742,7 @@
         } catch (_) {}
         syncUsUI();
         if (isUsOpen) {
-          fetchMacroQuotes();
+          fetchUsQuotes();
           fetchIntradayCurves();
         }
       });
@@ -3754,6 +3781,9 @@
     macroPollTimer = setInterval(() => {
       if (isAutoRefresh && !document.hidden) fetchMacroQuotes();
     }, MACRO_POLL_INTERVAL_MS);
+    usPollTimer = setInterval(() => {
+      if (isAutoRefresh && !document.hidden && isUsOpen) fetchUsQuotes();
+    }, 1000);
     stockPollTimer = setInterval(() => {
       if (isAutoRefresh && !document.hidden) fetchStockQuotes();
     }, STOCK_POLL_INTERVAL_MS);
@@ -3766,6 +3796,10 @@
     if (macroPollTimer) {
       clearInterval(macroPollTimer);
       macroPollTimer = null;
+    }
+    if (usPollTimer) {
+      clearInterval(usPollTimer);
+      usPollTimer = null;
     }
     if (stockPollTimer) {
       clearInterval(stockPollTimer);
