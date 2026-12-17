@@ -1537,16 +1537,66 @@ def fetch_tradingview_usdtwd():
 
 
 def fetch_sina_futures(requested_futures):
-    """零延遲國際期貨報價引擎（小納指 NQ=F、黃金 GC=F、布蘭特原油 BZ=F）：
-    優先使用新浪全球期貨即時串流 (0-1 秒延遲，0.27s 批次)，缺漏或失敗時自動退回 CNBC"""
+    """零延遲國際期貨報價引擎：
+    - 小納指 (NQ=F) / 黃金 (GC=F)：優先新浪全球期貨即時串流 (0-1 秒延遲)，失敗退回 CNBC
+    - 布蘭特原油 (BZ=F)：優先 TradingView TVC:UKOIL (streaming 0 秒即時，與 ICE 近月契約一致)，備援 CNBC @LCO.1（避免新浪 hf_OIL 提早換月造成價差斷層）"""
     if not requested_futures:
         return {}
 
     sina_map = {
         "NQ=F": ("hf_NQ", "小納斯達克 100 期貨", "CME 期貨"),
         "GC=F": ("hf_GC", "黃金期貨", "COMEX 期貨"),
-        "BZ=F": ("hf_OIL", "布蘭特原油", "ICE 期貨"),
     }
+
+    out = {}
+
+    # 布蘭特原油 (BZ=F) 優先 TradingView TVC:UKOIL (streaming 0 秒即時，與 CNBC @LCO.1 近月完全同價位)
+    if "BZ=F" in requested_futures:
+        try:
+            req = urllib.request.Request(
+                "https://scanner.tradingview.com/global/scan",
+                data=json.dumps({
+                    "symbols": {"tickers": ["TVC:UKOIL"]},
+                    "columns": ["close", "change", "change_abs", "open", "high", "low", "update_mode"],
+                }).encode("utf-8"),
+                headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=3.0, context=SSL_CTX) as resp:
+                td = json.loads(resp.read().decode("utf-8", errors="replace"))
+            rows = td.get("data") or []
+            if rows and len(rows[0].get("d") or []) >= 7 and rows[0]["d"][0] is not None:
+                vals = rows[0]["d"]
+                price = float(vals[0])
+                change_pct = float(vals[1] or 0.0)
+                change = float(vals[2] or 0.0)
+                prev_close = price - change
+                open_p = float(vals[3] or prev_close)
+                high_p = float(vals[4] or max(price, prev_close))
+                low_p = float(vals[5] or min(price, prev_close))
+                sparkline = _update_sparkline("BZ=F", price, prev_close, open_p, low_p, high_p)
+                out["BZ=F"] = {
+                    "symbol": "BZ=F",
+                    "code": "BZ=F",
+                    "name": "布蘭特原油",
+                    "market": "國際",
+                    "price": round(price, 2),
+                    "previousClose": round(prev_close, 2),
+                    "change": round(change, 2),
+                    "changePercent": round(change_pct, 2),
+                    "open": round(open_p, 2),
+                    "high": round(high_p, 2),
+                    "low": round(low_p, 2),
+                    "volume": None,
+                    "currency": "USD",
+                    "marketState": "REGULAR",
+                    "tradeTimestamp": int(time.time()),
+                    "timestamp": int(time.time()),
+                    "sparkline": sparkline,
+                    "source": "TradingView即時(UKOIL)",
+                    "ok": True,
+                }
+        except Exception:
+            pass
 
     req_keys = []
     sina_to_orig = {}
@@ -1555,8 +1605,6 @@ def fetch_sina_futures(requested_futures):
             skey = sina_map[sym][0]
             req_keys.append(skey)
             sina_to_orig[skey] = sym
-
-    out = {}
     if req_keys:
         try:
             url = f"https://hq.sinajs.cn/list={','.join(req_keys)}"
