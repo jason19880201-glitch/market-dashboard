@@ -1404,7 +1404,83 @@ def fetch_asia_markets(requested_asia):
 
 
 def fetch_tradingview_usdtwd():
-    """優先透過 TradingView (FX_IDC:USDTWD，ICE 銀行間即期匯率) 取得秒級即時美金匯率，失敗時退回 CNBC"""
+    """極速精準美金匯率引擎：
+    1. 優先新浪全球外匯即期 (fx_susdtwd，0.26s、貼近台北外匯實盤、完整開高低昨收，本機與 Render 雲端皆不擋)
+    2. 備援 1：CNBC 即時匯率 (TWD=)
+    3. 備援 2：TradingView FX_IDC:USDTWD"""
+    # 1. 主來源：新浪全球銀行間即期匯率 (fx_susdtwd)
+    try:
+        req = urllib.request.Request(
+            "https://hq.sinajs.cn/list=fx_susdtwd",
+            headers={
+                "User-Agent": USER_AGENT,
+                "Referer": "https://finance.sina.com.cn/",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3.5, context=SSL_CTX) as resp:
+            raw_text = resp.read().decode("gbk", errors="ignore").strip()
+        if '="' in raw_text:
+            payload = raw_text.split('="', 1)[1].rsplit('"', 1)[0]
+            parts = payload.split(",")
+            if len(parts) >= 12:
+                price = _safe_float(parts[1])
+                if price is not None and price > 0:
+                    prev_close = _safe_float(parts[3], price)
+                    open_p = _safe_float(parts[5], prev_close)
+                    high_p = _safe_float(parts[6], max(price, prev_close))
+                    low_p = _safe_float(parts[7], min(price, prev_close))
+                    change = _safe_float(parts[11], price - prev_close)
+                    change_pct = _safe_float(parts[10], (change / prev_close * 100.0) if prev_close else 0.0)
+                    if open_p == 0:
+                        open_p = prev_close
+                    if high_p == 0:
+                        high_p = max(price, prev_close)
+                    if low_p == 0:
+                        low_p = min(price, prev_close)
+
+                    trade_ts = int(time.time())
+                    try:
+                        t_str = parts[0].strip()
+                        d_str = parts[17].strip() if len(parts) > 17 else ""
+                        if d_str and t_str and len(d_str) == 10 and len(t_str) == 8:
+                            tm = time.strptime(f"{d_str} {t_str}", "%Y-%m-%d %H:%M:%S")
+                            trade_ts = int(calendar.timegm(tm)) - 8 * 3600
+                    except Exception:
+                        pass
+
+                    sparkline = _update_sparkline("TWD=X", price, prev_close, open_p, low_p, high_p)
+                    return {
+                        "TWD=X": {
+                            "symbol": "TWD=X",
+                            "code": "TWD=X",
+                            "name": "美金匯率",
+                            "market": "國際",
+                            "price": round(price, 3),
+                            "previousClose": round(prev_close, 3),
+                            "change": round(change, 3),
+                            "changePercent": round(change_pct, 2),
+                            "open": round(open_p, 3),
+                            "high": round(high_p, 3),
+                            "low": round(low_p, 3),
+                            "volume": None,
+                            "currency": "TWD",
+                            "marketState": "REGULAR",
+                            "tradeTimestamp": trade_ts,
+                            "timestamp": int(time.time()),
+                            "sparkline": sparkline,
+                            "source": "Sina即期匯率",
+                            "ok": True,
+                        }
+                    }
+    except Exception:
+        pass
+
+    # 2. 備援 1：CNBC 即時匯率 (TWD=)
+    cnbc_res = fetch_cnbc_macros(["TWD=X"])
+    if cnbc_res.get("TWD=X", {}).get("ok"):
+        return cnbc_res
+
+    # 3. 備援 2：TradingView FX_IDC:USDTWD
     try:
         req = urllib.request.Request(
             "https://scanner.tradingview.com/forex/scan",
@@ -1457,7 +1533,7 @@ def fetch_tradingview_usdtwd():
             }
         }
     except Exception:
-        return fetch_cnbc_macros(["TWD=X"])
+        return cnbc_res
 
 
 def fetch_sina_futures(requested_futures):
